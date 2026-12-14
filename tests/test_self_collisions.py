@@ -74,5 +74,8 @@ def test_single_gas_can_relax_two_symmetric_peaks():
     assert final.updates_aa > 0
     assert final.updates_ab == final.updates_bb == 0
     assert final.a.h < initial.a.h
-    assert final.a.energy == pytest.approx(initial.a.energy, abs=5e-13, rel=0)
-    np.testing.assert_allclose(initial.a.momentum, [0, 0, 0], atol=5e-13, rtol=0)
+    for row in result.history:
+        assert row.a.concentration == pytest.approx(1, abs=5e-13, rel=0)
+        assert row.b.concentration == 0
+        assert row.a.energy == pytest.approx(initial.a.energy, abs=5e-13, rel=0)
+        np.testing.assert_allclose(row.a.momentum, initial.a.momentum, atol=5e-13, rtol=0)
