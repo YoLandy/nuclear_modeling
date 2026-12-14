@@ -6,7 +6,7 @@ import pytest
 from gas_relaxation import GridSpec, SimulationConfig, Species, simulate
 from gas_relaxation.collisions import sample_collisions, sampleable_nodes
 from gas_relaxation.model import Distribution
-from gas_relaxation.self_collisions import apply_self_transfers, project_pairs
+from gas_relaxation.self_collisions import apply_self_transfers, cutoff_mask, project_pairs
 
 
 def test_two_point_projection_conserves_momentum_and_energy():
@@ -14,7 +14,7 @@ def test_two_point_projection_conserves_momentum_and_energy():
     state = Distribution.maxwellian(gas)
     allowed = sampleable_nodes(state)
     batch = sample_collisions(state, state, allowed, allowed, 1000, np.random.default_rng(31))
-    projected = project_pairs(state.grid, batch)
+    projected = project_pairs(state.grid, batch, inside_cutoff=cutoff_mask(state.grid))
     mask = projected.valid
     weight = projected.upper_weight[mask]
     assert np.any((0 < weight) & (weight < 1))
@@ -26,6 +26,7 @@ def test_two_point_projection_conserves_momentum_and_energy():
     np.testing.assert_allclose(outgoing[:, 0] + outgoing[:, 1], incoming_total, atol=2e-14, rtol=0)
     np.testing.assert_allclose(outgoing[:, 2] + outgoing[:, 3], incoming_total, atol=2e-14, rtol=0)
     energy = (outgoing**2).sum(axis=2)
+    assert np.all(energy <= gas.grid.cutoff**2)
     interpolated = (1 - weight) * (energy[:, 0] + energy[:, 1]) + weight * (energy[:, 2] + energy[:, 3])
     np.testing.assert_allclose(interpolated, (incoming_a**2 + incoming_b**2).sum(axis=1), atol=5e-14, rtol=0)
 
