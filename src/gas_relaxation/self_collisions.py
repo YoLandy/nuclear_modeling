@@ -18,10 +18,19 @@ class PairProjection:
     valid: NDArray[np.bool_]
 
 
-def project_pairs(grid: MomentumGrid, batch: CollisionBatch) -> PairProjection:
+def cutoff_mask(grid: MomentumGrid) -> NDArray[np.bool_]:
+    squared_momenta = np.einsum("ij,ij->i", grid.points, grid.points)
+    return squared_momenta <= grid.spec.cutoff**2
+
+
+def project_pairs(
+    grid: MomentumGrid, batch: CollisionBatch, *, inside_cutoff: NDArray[np.bool_] | None = None,
+) -> PairProjection:
+    if inside_cutoff is None:
+        inside_cutoff = cutoff_mask(grid)
     return PairProjection(*_project_pairs(
         grid.points, grid.spec.shape, grid.spec.cutoff, grid.spacing,
-        batch.incoming_a, batch.incoming_b, batch.outgoing_a,
+        batch.incoming_a, batch.incoming_b, batch.outgoing_a, inside_cutoff,
     ))
 
 
@@ -37,10 +46,9 @@ def _inside(ix, iy, iz, nx, ny, nz):
 
 
 @njit(cache=True)
-def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing):
+def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cutoff):
     nx, ny, nz = shape
     x_stride = ny * nz
-    cutoff_squared = cutoff * cutoff
     result = np.zeros((len(ia), 4), dtype=np.int64)
     upper_weight = np.zeros(len(ia))
     valid = np.zeros(len(ia), dtype=np.bool_)
@@ -68,10 +76,10 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing):
 
             node = (x * ny + y) * nz + z
             partner = (rx * ny + ry) * nz + rz
-            point, reflected = points[node], points[partner]
-            if np.dot(point, point) > cutoff_squared or np.dot(reflected, reflected) > cutoff_squared:
+            if not inside_cutoff[node] or not inside_cutoff[partner]:
                 continue
 
+            point, reflected = points[node], points[partner]
             corners[count, 0], corners[count, 1] = node, partner
             energies[count] = 0.25 * _distance_squared(point, reflected)
             distance = _distance_squared(outgoing[i], point)
@@ -108,8 +116,11 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing):
     return result, upper_weight, valid
 
 
-def advance_self(state: Distribution, batch: CollisionBatch, scale: float) -> int:
-    projection = project_pairs(state.grid, batch)
+def advance_self(
+    state: Distribution, batch: CollisionBatch, scale: float, *,
+    inside_cutoff: NDArray[np.bool_] | None = None,
+) -> int:
+    projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
     valid = projection.valid
     ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
     nodes, weights = projection.nodes[valid], projection.upper_weight[valid]

@@ -70,13 +70,19 @@ def elastic_momenta(pa, pb, mass_a, mass_b, theta, azimuth):
     """Rotate relative velocity and keep the centre-of-mass velocity fixed."""
     outgoing_a, outgoing_b = np.empty_like(pa), np.empty_like(pb)
     reduced_mass = mass_a * mass_b / (mass_a + mass_b)
+    fraction_a = mass_a / (mass_a + mass_b)
     for i in range(len(pa)):
-        vx, vy, vz = pb[i] / mass_b - pa[i] / mass_a
+        ax, ay, az = pa[i]
+        bx, by, bz = pb[i]
+        vx = bx / mass_b - ax / mass_a
+        vy = by / mass_b - ay / mass_a
+        vz = bz / mass_b - az / mass_a
         gx, gy, gz = rotate_relative_velocity(vx, vy, vz, theta[i], azimuth[i])
-        total_x, total_y, total_z = pa[i] + pb[i]
-        fraction_a = mass_a / (mass_a + mass_b)
+        total_x, total_y, total_z = ax + bx, ay + by, az + bz
         outgoing_a[i, 0] = fraction_a * total_x - reduced_mass * gx
         outgoing_a[i, 1] = fraction_a * total_y - reduced_mass * gy
         outgoing_a[i, 2] = fraction_a * total_z - reduced_mass * gz
-        outgoing_b[i] = pa[i] + pb[i] - outgoing_a[i]
+        outgoing_b[i, 0] = total_x - outgoing_a[i, 0]
+        outgoing_b[i, 1] = total_y - outgoing_a[i, 1]
+        outgoing_b[i, 2] = total_z - outgoing_a[i, 2]
     return outgoing_a, outgoing_b

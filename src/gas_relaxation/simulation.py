@@ -9,7 +9,7 @@ from .collisions import sample_collisions, sampleable_nodes
 from .diagnostics import Moments, moments
 from .integral import advance
 from .model import Distribution, Floats, SimulationConfig
-from .self_collisions import advance_self
+from .self_collisions import advance_self, cutoff_mask
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +74,7 @@ def simulate(config: SimulationConfig = SimulationConfig(), *,
         scale_aa = _combined_scale(a, a, config)
         scale_bb = _combined_scale(b, b, config)
         scale_ab = _combined_scale(a, b, config)
+        inside_a, inside_b = cutoff_mask(a.grid), cutoff_mask(b.grid)
     else:
         reference = sample_collisions(a, b, allowed_a, allowed_b, config.samples, rng)
         count = len(reference.incoming_a)
@@ -86,8 +87,8 @@ def simulate(config: SimulationConfig = SimulationConfig(), *,
         if config.include_self_collisions:
             batch_aa = sample_collisions(a, a, allowed_a, allowed_a, config.samples, rng)
             batch_bb = sample_collisions(b, b, allowed_b, allowed_b, config.samples, rng)
-            updates_aa += advance_self(a, batch_aa, scale_aa)
-            updates_bb += advance_self(b, batch_bb, scale_bb)
+            updates_aa += advance_self(a, batch_aa, scale_aa, inside_cutoff=inside_a)
+            updates_bb += advance_self(b, batch_bb, scale_bb, inside_cutoff=inside_b)
         batch = sample_collisions(a, b, allowed_a, allowed_b, config.samples, rng)
         updates_ab += advance(a, b, batch, scale_ab)
         if step % config.record_every == 0 or step == config.steps:
