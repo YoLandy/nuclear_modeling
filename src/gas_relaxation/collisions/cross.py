@@ -3,15 +3,12 @@
 import numpy as np
 from numba import njit
 
-from ..model import Distribution, Floats
+from ..model import Distribution
 from .projection import project
-from .sampling import CollisionBatch, Indices
+from .sampling import CollisionBatch
 
 
-def prepare_cross(
-    a: Distribution, b: Distribution, batch: CollisionBatch
-) -> tuple[Indices, Indices, Indices, Indices, Floats, Floats, Floats]:
-    """Project pairs once for cells with the same two momentum grids and masses."""
+def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
     projection_a = project(a.grid, batch.outgoing_a)
     projection_b = project(b.grid, batch.outgoing_b)
     valid = projection_a.valid & projection_b.valid
@@ -21,13 +18,17 @@ def prepare_cross(
 
     velocities = a.grid.points[ia] / a.species.mass - b.grid.points[ib] / b.species.mass
     relative_speeds = np.linalg.norm(velocities, axis=1)
-    return ia, ib, nodes_a, nodes_b, weights_a, weights_b, relative_speeds
-
-
-def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
-    pairs = prepare_cross(a, b, batch)
-    ia, ib, nodes_a, nodes_b, weights_a, weights_b, _ = pairs
-    rates = collision_rates(a.values, b.values, *pairs)
+    rates = collision_rates(
+        a.values,
+        b.values,
+        ia,
+        ib,
+        nodes_a,
+        nodes_b,
+        weights_a,
+        weights_b,
+        relative_speeds,
+    )
     transfers = rates * scale
     if not np.isfinite(transfers).all():
         raise FloatingPointError("Collision integral produced a non-finite transfer.")

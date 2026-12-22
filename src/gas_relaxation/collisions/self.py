@@ -130,23 +130,6 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cuto
     return result, upper_weight, valid
 
 
-def prepare_self(
-    state: Distribution,
-    batch: CollisionBatch,
-    *,
-    inside_cutoff: NDArray[np.bool_] | None = None,
-) -> tuple[Indices, Indices, Indices, Floats, Floats]:
-    """Project pairs once for cells with the same momentum grid and species mass."""
-    projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
-    valid = projection.valid
-    ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
-    nodes, weights = projection.nodes[valid], projection.upper_weight[valid]
-    relative_speed = (
-        np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
-    )
-    return ia, ib, nodes, weights, relative_speed
-
-
 def advance_self(
     state: Distribution,
     batch: CollisionBatch,
@@ -154,9 +137,14 @@ def advance_self(
     *,
     inside_cutoff: NDArray[np.bool_] | None = None,
 ) -> int:
-    pairs = prepare_self(state, batch, inside_cutoff=inside_cutoff)
-    ia, ib, nodes, weights, _ = pairs
-    rates = self_rates(state.values, *pairs)
+    projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
+    valid = projection.valid
+    ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
+    nodes, weights = projection.nodes[valid], projection.upper_weight[valid]
+    relative_speed = (
+        np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
+    )
+    rates = _self_rates(state.values, ia, ib, nodes, weights, relative_speed)
     amounts = rates * (scale / state.grid.cell_volume)
     if not np.isfinite(amounts).all():
         raise FloatingPointError("Self-collision integral produced a non-finite transfer.")
@@ -164,8 +152,7 @@ def advance_self(
 
 
 @njit(cache=True)
-def self_rates(values, ia, ib, nodes, weights, speeds):
-    """Evaluate the two-point collision rates on one local distribution."""
+def _self_rates(values, ia, ib, nodes, weights, speeds):
     rates = np.zeros(len(ia))
     for i in range(len(ia)):
         p, q, r, s = nodes[i]

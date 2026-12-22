@@ -29,7 +29,7 @@ python -m examples.channel.fields runs/demo-channel/fields.npz --times 0 0.25 0.
 | [grids](src/gas_relaxation/grids/) | Равномерная сетка по импульсам и пространственная сетка канала |
 | [collisions](src/gas_relaxation/collisions/) | Выборка пар, проекции и обновление распределений |
 | [transport](src/gas_relaxation/transport/) | Upwind, TVD minmod и граничные условия |
-| [solvers](src/gas_relaxation/solvers/) | Однородная смесь, периодическая задача, ударная волна и канал |
+| [solvers](src/gas_relaxation/solvers/) | Однородная смесь, периодический перенос и канал |
 | [postprocessing](src/gas_relaxation/postprocessing/) | Баланс частиц, сечения, линии тока и графики |
 
 ## Однородная релаксация смеси двух газов

@@ -32,17 +32,9 @@ def sample_collisions(
     allowed_b: Indices,
     samples: int,
     rng: np.random.Generator,
-    *,
-    probabilities_a: Floats | None = None,
-    probabilities_b: Floats | None = None,
 ) -> CollisionBatch:
-    """Draw pairs from the allowed nodes, uniformly by default.
-
-    Weighted sampling requires dividing the collision rate by the joint
-    proposal probability when accumulating the integral.
-    """
-    ia = rng.choice(allowed_a, size=samples, p=probabilities_a)
-    ib = rng.choice(allowed_b, size=samples, p=probabilities_b)
+    ia = rng.choice(allowed_a, size=samples)
+    ib = rng.choice(allowed_b, size=samples)
     pa, pb = a.grid.points[ia], b.grid.points[ib]
 
     # Preserve the reference notebook's cutoff on the difference of momenta.

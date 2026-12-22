@@ -8,7 +8,7 @@
 |---|---|---|
 | Однородная смесь | [homogeneous.py](src/gas_relaxation/solvers/homogeneous.py) | Сохранение числа частиц каждого газа, суммарного импульса и энергии |
 | Прямоугольный импульс | [pulse.py](examples/transport/pulse.py) | Ошибки upwind и TVD minmod относительно точного решения |
-| Разлёт и релаксация в 1D | [splitting.py](examples/transport/splitting.py), [shock.py](examples/transport/shock.py) | Баланс на отдельных этапах, эволюция плоской ударной волны |
+| Разлёт и релаксация в 1D | [splitting.py](examples/transport/splitting.py) | Сохранение числа частиц, импульса и энергии на каждом этапе |
 | Восьмиугольный канал | [run.py](examples/channel/run.py), [channel.py](src/gas_relaxation/solvers/channel.py) | Свободный перенос, отражение на границах, приток через открытый торец |
 | Заполнение правого резервуара | [filling.py](src/gas_relaxation/solvers/filling.py), [balance.py](examples/channel/balance.py) | Выход на плато, потоки через грани угловых ячеек |
 
