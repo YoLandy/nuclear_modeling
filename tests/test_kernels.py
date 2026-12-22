@@ -1,9 +1,9 @@
 import numpy as np
 
 from gas_relaxation.collisions import elastic_momenta
-from gas_relaxation.integral import apply_transfers
-from gas_relaxation.model import GridSpec, MomentumGrid
-from gas_relaxation.projection import project
+from gas_relaxation.collisions.cross import apply_transfers
+from gas_relaxation.collisions.projection import project
+from gas_relaxation.grids.momentum import GridSpec, MomentumGrid
 
 
 def test_elastic_rotation_conserves_moments_and_deflection_angle():

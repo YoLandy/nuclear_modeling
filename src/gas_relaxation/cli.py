@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from .model import SimulationConfig
-from .plotting import plot_history
-from .simulation import SimulationResult, simulate
+from .postprocessing.plotting import plot_history
+from .solvers.homogeneous import SimulationResult, simulate
 
 
 def write_outputs(directory: Path, config: SimulationConfig, result: SimulationResult) -> None:

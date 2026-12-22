@@ -8,7 +8,6 @@ import pytest
 from gas_relaxation import GridSpec, SimulationConfig, Species, simulate
 from gas_relaxation.diagnostics import Moments
 
-
 GAS_A = Species(1, 0.4, 2, -0.6, GridSpec((18, 20, 22), 5.8))
 GAS_B = Species(2, 0.6, 0.9, 0.55, GridSpec((24, 20, 22), 7.2))
 RELAXATION = SimulationConfig(

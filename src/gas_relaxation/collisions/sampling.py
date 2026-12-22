@@ -7,7 +7,7 @@ import numpy as np
 from numba import njit
 from numpy.typing import NDArray
 
-from .model import Distribution, Floats
+from ..model import Distribution, Floats
 
 Indices = NDArray[np.int64]
 

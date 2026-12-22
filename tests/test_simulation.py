@@ -55,3 +55,22 @@ def test_distribution_history_retains_independent_states_at_recorded_steps():
     assert all(not np.shares_memory(frame.b, result.b.values) for frame in frames)
     np.testing.assert_array_equal(frames[-1].a, result.a.values)
     np.testing.assert_array_equal(frames[-1].b, result.b.values)
+
+
+def test_pre_refactor_imports_resolve_to_the_same_implementations():
+    from gas_relaxation.integral import advance as old_cross
+    from gas_relaxation.plotting import plot_history as old_plot
+    from gas_relaxation.projection import project as old_project
+    from gas_relaxation.self_collisions import advance_self as old_self
+    from gas_relaxation.simulation import simulate as old_simulate
+
+    from gas_relaxation.collisions.cross import advance as advance_cross
+    from gas_relaxation.collisions.projection import project
+    from gas_relaxation.collisions.self import advance_self
+    from gas_relaxation.postprocessing.plotting import plot_history
+
+    assert old_cross is advance_cross
+    assert old_self is advance_self
+    assert old_project is project
+    assert old_plot is plot_history
+    assert old_simulate is simulate

@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from .simulation import Snapshot
+from ..solvers.homogeneous import Snapshot
 
 
 def plot_history(history: Sequence[Snapshot]):

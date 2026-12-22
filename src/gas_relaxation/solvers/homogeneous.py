@@ -5,11 +5,11 @@ from math import pi
 
 import numpy as np
 
-from .collisions import sample_collisions, sampleable_nodes
-from .diagnostics import Moments, moments
-from .integral import advance
-from .model import Distribution, Floats, SimulationConfig
-from .self_collisions import advance_self, cutoff_mask
+from ..collisions import sample_collisions, sampleable_nodes
+from ..collisions.cross import advance as advance_cross
+from ..collisions.self import advance_self, cutoff_mask
+from ..diagnostics import Moments, moments
+from ..model import Distribution, Floats, SimulationConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +50,7 @@ class SimulationResult:
     distribution_history: list[DistributionSnapshot] = field(default_factory=list)
 
 
-def _combined_scale(a: Distribution, b: Distribution, config: SimulationConfig) -> float:
+def combined_scale(a: Distribution, b: Distribution, config: SimulationConfig) -> float:
     """Volume-integrated coefficient used by the local combined experiment."""
     sphere_fraction = pi / 6
     n_a = sphere_fraction * len(a.grid.points)
@@ -58,7 +58,10 @@ def _combined_scale(a: Distribution, b: Distribution, config: SimulationConfig) 
     return pi * n_a * n_b * a.grid.cell_volume * b.grid.cell_volume * config.dt / (2 * config.samples)
 
 
-def simulate(config: SimulationConfig = SimulationConfig(), *,
+_DEFAULT_CONFIG = SimulationConfig()
+
+
+def simulate(config: SimulationConfig = _DEFAULT_CONFIG, *,
              capture_distributions: bool = False) -> SimulationResult:
     """Evolve both gases, optionally retaining distributions at recorded steps."""
     a = Distribution.maxwellian(config.species_a)
@@ -71,9 +74,9 @@ def simulate(config: SimulationConfig = SimulationConfig(), *,
     rng = np.random.default_rng(config.seed)
     allowed_a, allowed_b = sampleable_nodes(a), sampleable_nodes(b)
     if config.include_self_collisions:
-        scale_aa = _combined_scale(a, a, config)
-        scale_bb = _combined_scale(b, b, config)
-        scale_ab = _combined_scale(a, b, config)
+        scale_aa = combined_scale(a, a, config)
+        scale_bb = combined_scale(b, b, config)
+        scale_ab = combined_scale(a, b, config)
         inside_a, inside_b = cutoff_mask(a.grid), cutoff_mask(b.grid)
     else:
         reference = sample_collisions(a, b, allowed_a, allowed_b, config.samples, rng)
@@ -90,7 +93,7 @@ def simulate(config: SimulationConfig = SimulationConfig(), *,
             updates_aa += advance_self(a, batch_aa, scale_aa, inside_cutoff=inside_a)
             updates_bb += advance_self(b, batch_bb, scale_bb, inside_cutoff=inside_b)
         batch = sample_collisions(a, b, allowed_a, allowed_b, config.samples, rng)
-        updates_ab += advance(a, b, batch, scale_ab)
+        updates_ab += advance_cross(a, b, batch, scale_ab)
         if step % config.record_every == 0 or step == config.steps:
             total_updates = updates_aa + updates_bb + updates_ab
             history.append(Snapshot(step, step * config.dt, moments(a), moments(b),

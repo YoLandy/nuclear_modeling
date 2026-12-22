@@ -5,8 +5,8 @@ import pytest
 
 from gas_relaxation import GridSpec, SimulationConfig, Species, simulate
 from gas_relaxation.collisions import sample_collisions, sampleable_nodes
+from gas_relaxation.collisions.self import apply_self_transfers, cutoff_mask, project_pairs
 from gas_relaxation.model import Distribution
-from gas_relaxation.self_collisions import apply_self_transfers, cutoff_mask, project_pairs
 
 
 def test_two_point_projection_conserves_momentum_and_energy():

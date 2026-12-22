@@ -6,8 +6,8 @@ import numpy as np
 from numba import njit
 from numpy.typing import NDArray
 
-from .collisions import CollisionBatch, Indices
-from .model import Distribution, Floats, MomentumGrid
+from ..model import Distribution, Floats, MomentumGrid
+from .sampling import CollisionBatch, Indices
 
 
 @dataclass(frozen=True, slots=True)

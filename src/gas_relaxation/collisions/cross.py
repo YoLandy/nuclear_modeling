@@ -3,9 +3,9 @@
 import numpy as np
 from numba import njit
 
-from .collisions import CollisionBatch
-from .model import Distribution
+from ..model import Distribution
 from .projection import project
+from .sampling import CollisionBatch
 
 
 def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
