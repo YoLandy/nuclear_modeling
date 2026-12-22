@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gas-relaxation"
 version = "0.1.0"
-description = "Homogeneous relaxation of a two-component gas"
+description = "Kinetic gas transport and relaxation experiments"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "numba>=0.61", "matplotlib>=3.8", "Pillow>=9.1"]
 
@@ -21,3 +21,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", "src"]
+
+[tool.ruff]
+line-length = 100

@@ -8,7 +8,7 @@ from .model import Distribution
 from .projection import project
 
 
-def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
+def _prepare_cross(a: Distribution, b: Distribution, batch: CollisionBatch):
     projection_a = project(a.grid, batch.outgoing_a)
     projection_b = project(b.grid, batch.outgoing_b)
     valid = projection_a.valid & projection_b.valid
@@ -18,9 +18,13 @@ def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: floa
 
     velocities = a.grid.points[ia] / a.species.mass - b.grid.points[ib] / b.species.mass
     relative_speeds = np.linalg.norm(velocities, axis=1)
-    rates = collision_rates(
-        a.values, b.values, ia, ib, nodes_a, nodes_b, weights_a, weights_b, relative_speeds,
-    )
+    return ia, ib, nodes_a, nodes_b, weights_a, weights_b, relative_speeds
+
+
+def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
+    pairs = _prepare_cross(a, b, batch)
+    ia, ib, nodes_a, nodes_b, weights_a, weights_b, _ = pairs
+    rates = collision_rates(a.values, b.values, *pairs)
     transfers = rates * scale
     if not np.isfinite(transfers).all():
         raise FloatingPointError("Collision integral produced a non-finite transfer.")

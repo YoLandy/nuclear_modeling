@@ -58,8 +58,12 @@ def _combined_scale(a: Distribution, b: Distribution, config: SimulationConfig) 
     return pi * n_a * n_b * a.grid.cell_volume * b.grid.cell_volume * config.dt / (2 * config.samples)
 
 
-def simulate(config: SimulationConfig = SimulationConfig(), *,
-             capture_distributions: bool = False) -> SimulationResult:
+_DEFAULT_CONFIG = SimulationConfig()
+
+
+def simulate(
+    config: SimulationConfig = _DEFAULT_CONFIG, *, capture_distributions: bool = False,
+) -> SimulationResult:
     """Evolve both gases, optionally retaining distributions at recorded steps."""
     a = Distribution.maxwellian(config.species_a)
     b = Distribution.maxwellian(config.species_b)

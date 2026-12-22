@@ -116,15 +116,23 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cuto
     return result, upper_weight, valid
 
 
-def advance_self(
-    state: Distribution, batch: CollisionBatch, scale: float, *,
+def _prepare_self(
+    state: Distribution, batch: CollisionBatch, *,
     inside_cutoff: NDArray[np.bool_] | None = None,
-) -> int:
+):
     projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
     valid = projection.valid
     ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
     nodes, weights = projection.nodes[valid], projection.upper_weight[valid]
     relative_speed = np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
+    return ia, ib, nodes, weights, relative_speed
+
+
+def advance_self(
+    state: Distribution, batch: CollisionBatch, scale: float, *,
+    inside_cutoff: NDArray[np.bool_] | None = None,
+) -> int:
+    ia, ib, nodes, weights, relative_speed = _prepare_self(state, batch, inside_cutoff=inside_cutoff)
     rates = _self_rates(state.values, ia, ib, nodes, weights, relative_speed)
     amounts = rates * (scale / state.grid.cell_volume)
     if not np.isfinite(amounts).all():

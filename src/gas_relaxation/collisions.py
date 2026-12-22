@@ -28,9 +28,11 @@ def sampleable_nodes(state: Distribution) -> Indices:
 def sample_collisions(
     a: Distribution, b: Distribution, allowed_a: Indices, allowed_b: Indices,
     samples: int, rng: np.random.Generator,
+    *, probabilities_a: Floats | None = None, probabilities_b: Floats | None = None,
 ) -> CollisionBatch:
-    ia = rng.choice(allowed_a, size=samples)
-    ib = rng.choice(allowed_b, size=samples)
+    """Sample from the allowed nodes; weighted callers must correct for their proposal probabilities."""
+    ia = rng.choice(allowed_a, size=samples, p=probabilities_a)
+    ib = rng.choice(allowed_b, size=samples, p=probabilities_b)
     pa, pb = a.grid.points[ia], b.grid.points[ib]
 
     # Preserve the reference notebook's cutoff on the difference of momenta.
