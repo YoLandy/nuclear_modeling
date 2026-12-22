@@ -1,0 +1,88 @@
+"""Compare the long-run reduction with the full finite-volume step."""
+
+import numpy as np
+import pytest
+
+from gas_relaxation.channel.equilibrium import plateau
+from gas_relaxation.channel.mesh import build_channel_mesh
+from gas_relaxation.channel.symmetric import SymmetricChannel
+from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule, moments
+
+
+@pytest.fixture(scope="module")
+def solver():
+    return FreeMolecularTransport(build_channel_mesh(), maxwell_rule(2))
+
+
+def test_symmetry_matches_all_cells_and_inlet(solver):
+    dt = 0.05 / np.ceil(0.05 / solver.dt_limit)
+    reduced = SymmetricChannel(solver, dt)
+    g = solver.initial()
+    np.testing.assert_array_equal(g, reduced.expand())
+    # Advance far enough to encounter walls, the exit and the two symmetry planes.
+    for _ in range(20):
+        steps, net = solver.advance(g, 0.05)
+        added = reduced.advance(steps)
+        np.testing.assert_allclose(added, net, atol=5e-15, rtol=0)
+    assert net > 1e-6
+    np.testing.assert_allclose(g, reduced.expand(), atol=1e-13, rtol=0)
+    n = (reduced.g @ solver.rule.weights)[reduced.mapping]
+    np.testing.assert_allclose(n, g @ solver.rule.weights, atol=1e-13, rtol=0)
+
+
+def test_total_deficit_bounds_future_right_deficit(solver):
+    dt = 0.9 * solver.dt_limit
+    reduced = SymmetricChannel(solver, dt)
+    weights = solver.mesh.volumes
+    right = solver.mesh.zones == 13
+    deficit = float(weights[solver.mesh.centers[:, 0] > 0.5].sum())
+    for _ in range(10):
+        added = reduced.advance(35)
+        assert added >= -1e-14
+        deficit -= added
+        n = (reduced.g @ solver.rule.weights)[reduced.mapping]
+        assert n.max() <= 1 + 1e-13
+        np.testing.assert_allclose(weights @ (1 - n), deficit, atol=1e-13, rtol=0)
+        right_shortfall = 1 - np.average(n[right], weights=weights[right])
+        assert right_shortfall <= deficit / weights[right].sum() + 1e-13
+
+
+def test_symmetric_solver_rejects_unstable_step(solver):
+    with pytest.raises(ValueError, match="CFL"):
+        SymmetricChannel(solver, 1.01 * solver.dt_limit)
+
+
+def test_plateau_requires_nearness_and_small_change_over_whole_window():
+    assert not plateau([1.0] * 10)
+    assert not plateau([0.93] * 20)
+    assert not plateau(np.linspace(0.9991, 0.9999, 11))
+    assert not plateau([0.9998] * 5 + [0.9989] + [0.9998] * 5)
+    assert plateau([0.3] + list(np.linspace(0.9997, 0.99985, 11)))
+
+
+@pytest.mark.parametrize("stop, end", [(1, 2), (6, 7)])
+def test_resumed_run_matches_uninterrupted(tmp_path, stop, end):
+    from examples.channel.equilibrium import run
+
+    split = tmp_path / "split"
+    full = tmp_path / "full"
+    for output, limit, resume in [(split, stop, False), (split, end, True), (full, end, False)]:
+        with pytest.raises(RuntimeError, match="before reaching"):
+            run(output, order=2, limit=limit, resume=resume)
+    with np.load(split / "fields.npz") as a, np.load(full / "fields.npz") as b:
+        for field in ("times", "density", "temperature", "velocity"):
+            np.testing.assert_array_equal(a[field], b[field])
+    a, b = [
+        np.loadtxt(folder / "balance.csv", delimiter=",", skiprows=1) for folder in (split, full)
+    ]
+    np.testing.assert_allclose(a, b, atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize("right_density", [0.0, 1e-7])
+def test_reduced_fields_match_full_moments(solver, right_density):
+    state = SymmetricChannel(solver, solver.time_step(), right_density=right_density)
+    state.advance(20)
+    reduced = state.fields()
+    full = moments(state.expand(), solver.rule)
+    for key in ("density", "temperature", "velocity"):
+        np.testing.assert_allclose(getattr(reduced, key), getattr(full, key), atol=2e-13, rtol=0)

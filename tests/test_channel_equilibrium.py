@@ -1,0 +1,85 @@
+"""Check field-wise plateau conditions, the local probe, and restart fidelity."""
+
+import numpy as np
+import pytest
+
+from examples.channel.equilibrium import KEYS, restore, save_state, table
+from gas_relaxation.channel.equilibrium import ERRORS, RIGHT_DENSITY, converged, measure
+from gas_relaxation.channel.mesh import build_channel_mesh
+from gas_relaxation.channel.symmetric import SymmetricChannel
+from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule
+
+
+def history():
+    return [
+        {
+            "t": t,
+            "n_right": 0.9995 + t * 1e-5,
+            "density_error": 6e-4,
+            "temperature_error": 2e-5,
+            "max_speed": 2e-4,
+        }
+        for t in range(11)
+    ]
+
+
+@pytest.mark.parametrize("key", ERRORS)
+def test_all_fields_must_pass_at_every_time(key):
+    rows = history()
+    assert converged(rows)
+    assert not converged(rows[:-1])
+    rows[2][key] = 1.1e-3
+    assert not converged(rows)
+
+
+def test_window_rejects_missing_time_and_transient_mean_excursion():
+    rows = history()
+    rows[1]["t"] = 0.5
+    assert not converged(rows)
+    rows = history()
+    rows[5]["n_right"] = 0.9999
+    assert not converged(rows)
+
+
+def test_corner_at_membrane_and_mass_balance():
+    mesh = build_channel_mesh(16)
+    n = np.ones_like(mesh.volumes)
+    u = np.zeros_like(mesh.centers)
+    temp = n.copy()
+    corner = np.all(mesh.centers == [1 + 1 / 32, 1 - 1 / 32, 1 - 1 / 32], axis=1)
+    assert corner.sum() == 1
+    n[corner], u[corner], temp[corner] = 0.8, [-0.03, 0.04, 0.0], 1.1
+    net = mesh.volumes @ n - mesh.volumes.sum() * (1 + RIGHT_DENSITY) / 2
+    row = measure(9, mesh, n, u, temp, net)
+    assert row["n_corner"] == 0.8 and row["ux_corner"] == -0.03
+    assert row["pressure_corner"] == pytest.approx(0.88)
+    assert row["max_speed"] == pytest.approx(0.05)
+    assert row["density_error"] == pytest.approx(0.2)
+    with pytest.raises(ArithmeticError, match="balance"):
+        measure(9, mesh, n, u, temp, net + 1e-6)
+
+
+def test_distribution_and_diagnostics_survive_restart(tmp_path):
+    solver = FreeMolecularTransport(build_channel_mesh(16), maxwell_rule(2))
+    dt = 0.95 * solver.dt_limit
+    first = SymmetricChannel(solver, dt, right_density=RIGHT_DENSITY)
+    first.advance(3)
+    saved = tmp_path / "restart.npz"
+    rows = [dict.fromkeys(KEYS, 0)]
+    rows[0]["n_right"] = RIGHT_DENSITY
+    rows[0]["net_in_AH"] = 0.001
+    save_state(saved, first, rows)
+    second = SymmetricChannel(solver, dt, right_density=RIGHT_DENSITY)
+    with pytest.raises(ValueError, match="parameters"):
+        restore(saved, SymmetricChannel(solver, 0.8 * dt, right_density=RIGHT_DENSITY))
+    with pytest.raises(ValueError, match="parameters"):
+        restore(saved, SymmetricChannel(solver, dt))
+    recovered = restore(saved, second)
+    assert rows == recovered and recovered[-1]["net_in_AH"] == 0.001
+    table(tmp_path / "fine.csv", recovered)
+    assert (tmp_path / "fine.csv").read_text().splitlines()[0] == ",".join(KEYS)
+    np.testing.assert_array_equal(first.g, second.g)
+    np.testing.assert_array_equal(first.g, second.scratch)
+    first.advance(3)
+    second.advance(3)
+    np.testing.assert_array_equal(first.g, second.g)
