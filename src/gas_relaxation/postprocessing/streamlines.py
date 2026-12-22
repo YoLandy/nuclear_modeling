@@ -285,9 +285,18 @@ def snapshot(centers, volumes, n, velocity, r, t):
     }
 
 
+def archive_grid(data) -> tuple[int, float | None]:
+    """Read nodes per axis and cutoff. Legacy files counted nodes on each half-axis."""
+    if "nodes" in data:
+        return int(data["nodes"]), float(data["cutoff"])
+    return 2 * int(data["velocity_order"]), None
+
+
 def long_fields(early, late):
     """Interleave two archives on the same mesh and verify overlapping frames."""
-    for key in ("centers", "volumes", "zones", "right_density", "resolution", "velocity_order"):
+    if archive_grid(early) != archive_grid(late):
+        raise ValueError("Cannot combine fields on different momentum grids.")
+    for key in ("centers", "volumes", "zones", "right_density", "resolution"):
         np.testing.assert_array_equal(early[key], late[key], err_msg=f"Different {key}")
 
     # Collapse floating point noise such as 199 * 0.05 and 9.95.

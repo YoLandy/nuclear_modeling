@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 
 from ..grids.channel import build_channel_mesh
-from ..grids.velocity import maxwell_rule
 from ..postprocessing.equilibrium import ERRORS, RIGHT_DENSITY, converged, measure, plateau
 from .channel import FreeMolecularTransport, SymmetricChannel
 
@@ -45,14 +44,26 @@ def save_state(path: Path, state: SymmetricChannel, rows: list[dict]) -> None:
         dt=state.dt,
         right_density=state.right_density,
         resolution=state.solver.mesh.resolution,
+        nodes=state.solver.grid.spec.shape[0],
+        cutoff=state.solver.grid.spec.cutoff,
         history=[[r[k] for k in BALANCE_COLUMNS] for r in rows],
     )
     tmp.replace(path)
 
 
+def _check_grid(data, state: SymmetricChannel) -> None:
+    """The shape of g alone cannot distinguish different momentum grids."""
+    if "nodes" not in data or "cutoff" not in data:
+        raise ValueError("Cannot resume an archive without uniform momentum grid parameters.")
+    spec = state.solver.grid.spec
+    if data["nodes"] != spec.shape[0] or data["cutoff"] != spec.cutoff:
+        raise ValueError("Momentum grid parameters do not match the saved run.")
+
+
 def restore(path: Path, state: SymmetricChannel) -> list[dict]:
     """Load a compatible distribution and return its full diagnostic history."""
     with np.load(path) as data:
+        _check_grid(data, state)
         if (
             data["dt"] != state.dt
             or data["right_density"] != state.right_density
@@ -72,14 +83,13 @@ def _snapshot_time(t):
     return t <= 5 or t % 5 == 0
 
 
-def _previous_samples(path, t, mesh, order, right_density):
+def _previous_samples(path, t, state: SymmetricChannel):
     # A stop between the two atomic writes can leave a longer fields archive.
     # Discard frames past the checkpoint and unscheduled final snapshots.
     with np.load(path) as data:
-        if (
-            data["velocity_order"] != order
-            or data["right_density"] != right_density
-            or not np.array_equal(data["centers"], mesh.centers)
+        _check_grid(data, state)
+        if data["right_density"] != state.right_density or not np.array_equal(
+            data["centers"], state.solver.mesh.centers
         ):
             raise ValueError("Fields archive and checkpoint parameters disagree.")
         times = data["times"]
@@ -97,7 +107,8 @@ def _previous_samples(path, t, mesh, order, right_density):
         )
 
 
-def _write_fields(path, samples, mesh, order, right_density):
+def _write_fields(path, samples, state: SymmetricChannel):
+    mesh = state.solver.mesh
     tmp = path.with_suffix(".tmp.npz")
     times, density, temperature, velocity = zip(*samples)
     np.savez_compressed(
@@ -110,8 +121,9 @@ def _write_fields(path, samples, mesh, order, right_density):
         volumes=mesh.volumes,
         zones=mesh.zones,
         resolution=mesh.resolution,
-        velocity_order=order,
-        right_density=right_density,
+        nodes=state.solver.grid.spec.shape[0],
+        cutoff=state.solver.grid.spec.cutoff,
+        right_density=state.right_density,
     )
     tmp.replace(path)
 
@@ -124,12 +136,13 @@ def _done(rows, mean_only):
 
 def solve_filling(
     output: Path,
-    order: int,
+    nodes: int,
     limit: int,
     resume: bool = False,
     resolution: int = 16,
     right_density: float = RIGHT_DENSITY,
     mean_only: bool = False,
+    cutoff: float = 5.0,
 ) -> None:
     """Advance in unit time intervals and save diagnostics, fields and restart data.
 
@@ -145,7 +158,7 @@ def solve_filling(
         raise FileExistsError("Use --resume or choose another output directory.")
 
     mesh = build_channel_mesh(resolution)
-    solver = FreeMolecularTransport(mesh, maxwell_rule(order))
+    solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
     state = SymmetricChannel(solver, solver.time_step(), right_density=right_density)
     steps = round(1 / state.dt)
     rows, samples, net = [], [], 0.0
@@ -156,7 +169,7 @@ def solve_filling(
             return
         if limit <= rows[-1]["t"]:
             raise ValueError("The time limit must exceed the checkpoint time.")
-        samples = _previous_samples(archive, rows[-1]["t"], mesh, order, right_density)
+        samples = _previous_samples(archive, rows[-1]["t"], state)
         net = rows[-1]["net_in_AH"]
 
     print(f"W/{resolution} steps/unit={steps} CFL={state.dt * solver.max_rate:.6f}")
@@ -164,7 +177,16 @@ def solve_filling(
         if t:
             net += state.advance(steps)
         f = state.fields()
-        row = measure(t, mesh, f.density, f.velocity, f.temperature, net, right_density)
+        row = measure(
+            t,
+            mesh,
+            f.density,
+            f.velocity,
+            f.temperature,
+            net,
+            right_density,
+            equilibrium_temperature=solver.equilibrium_temperature,
+        )
         rows.append(row)
         done = _done(rows, mean_only)
         row["converged"] = int(done)
@@ -173,7 +195,7 @@ def solve_filling(
         if _snapshot_time(t) or final:
             samples.append((t, f.density, f.temperature, f.velocity))
         if final or t in (1, 5, 10) or (t > 0 and t % 20 == 0):
-            _write_fields(archive, samples, mesh, order, right_density)
+            _write_fields(archive, samples, state)
             save_state(checkpoint, state, rows)
         print(
             f"t={t} n_right={row['n_right']:.8f} max_speed={row['max_speed']:.4g} "

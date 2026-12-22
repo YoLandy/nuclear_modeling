@@ -5,7 +5,7 @@
 Установите пакет по [инструкции в README](../README.md#быстрый-запуск). Команды выполняются из корня репозитория.
 
 ```sh
-python -m examples.channel.run --resolution 16 --order 8 --interval 0.05 --duration 4 --right-density 1e-7 --output runs/dilute
+python -m examples.channel.run --resolution 16 --nodes 16 --cutoff 5 --interval 0.05 --duration 4 --right-density 1e-7 --output runs/dilute
 python -m examples.channel.fields runs/dilute/fields.npz --times 0 0.25 0.5 1 2 4
 python -m examples.channel.streamlines runs/dilute/fields.npz
 ```
@@ -14,7 +14,7 @@ python -m examples.channel.streamlines runs/dilute/fields.npz
 
 ## Как проследить один шаг
 
-1. [grids/channel.py](../src/gas_relaxation/grids/channel.py) задаёт объёмы, соседей и метки граней. [grids/velocity.py](../src/gas_relaxation/grids/velocity.py) строит узлы и веса квадратуры.
+1. [grids/channel.py](../src/gas_relaxation/grids/channel.py) задаёт объёмы, соседей и метки граней. [grids/momentum.py](../src/gas_relaxation/grids/momentum.py) строит равномерную сетку по импульсам для канала и однородной релаксации.
 2. [solvers/channel.py](../src/gas_relaxation/solvers/channel.py) создаёт начальное распределение, выбирает шаг по CFL и вызывает `advance`.
 3. [transport/finite_volume.py](../src/gas_relaxation/transport/finite_volume.py) собирает потоки на гранях. Обработка входа, стенок и плоскостей симметрии находится в [transport/boundaries.py](../src/gas_relaxation/transport/boundaries.py).
 4. [diagnostics.py](../src/gas_relaxation/diagnostics.py) вычисляет поля по обновлённому распределению.
@@ -24,16 +24,21 @@ python -m examples.channel.streamlines runs/dilute/fields.npz
 ```python
 from gas_relaxation import solve_channel
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.solvers.channel import FreeMolecularTransport
 
-solver = FreeMolecularTransport(build_channel_mesh(16), maxwell_rule(2))
+solver = FreeMolecularTransport(build_channel_mesh(16), nodes=4)
 result = solve_channel(solver, duration=0.5, right_density=1e-7)
 print(result.fields.temperature.shape)
 print(result.balance[-1].n_right_mean)
 ```
 
-Здесь для быстрой проверки взято 4³ узла по скорости. В основном расчёте выше их 16³.
+Для быстрой проверки здесь взято по 4 узла на каждую ось импульса, в основном расчёте выше — по 16.
+
+## Параметры сеток
+
+- `--resolution` задаёт число ячеек на ширину канала $W$. Допустимы положительные числа, кратные 16.
+- `--nodes` задаёт число узлов по каждой оси импульса. Оно должно быть чётным и не меньше 4.
+- `--cutoff` задаёт полуширину куба по импульсам. При `--nodes 16 --cutoff 5` узлы расположены в центрах ячеек куба $[-5,5]^3$ с шагом $10/16$. Масса молекулы равна единице, поэтому $\mathbf{v}_k=\mathbf{p}_k$.
 
 ## Постановка
 
@@ -51,7 +56,9 @@ print(result.balance[-1].n_right_mean)
 
 ## Численная схема
 
-В [finite_volume.py](../src/gas_relaxation/transport/finite_volume.py) используется явный метод конечных объёмов первого порядка. Для каждой дискретной скорости хранится $g=f/M$, где $M$ — максвеллиан при единичных концентрации и температуре и нулевой средней скорости. Вес $M$ включён в квадратуру. На внутренней грани берётся значение из ячейки, откуда движутся частицы с данной скоростью.
+[Distribution.maxwellian](../src/gas_relaxation/model.py) задаёт максвеллиан $M$ с единичными концентрацией и температурой и нулевой средней скоростью. В каждой ячейке хранится $g=f/M$. Концентрация равна $n_i=\sum_k w_k g_{ik}$, где $w_k=M_k\,\Delta p^3$ и $\sum_k w_k=1$. Температура $T_{\rm eq}$, вычисленная по этим узлам и весам, зависит от сетки. При 16³ узлах и `--cutoff 5` она равна примерно 0,99999.
+
+В [finite_volume.py](../src/gas_relaxation/transport/finite_volume.py) используется явный метод конечных объёмов первого порядка. На внутренней грани берётся значение из ячейки, откуда движутся частицы с данной скоростью.
 
 $$
 g_{ik}^{n+1}=g_{ik}^n-\frac{\Delta t}{V_i}
@@ -65,7 +72,7 @@ $$
 \sum_{s\in\partial V_i} S_s\max(\mathbf v_k\cdot\mathbf n_s,0) \le 0.9.
 $$
 
-Интервал вывода делится на целое число одинаковых шагов. При `--resolution 16 --order 8 --interval 0.05` получаются 13 392 ячейки, $16^3$ скоростей, $\Delta t=1/480$ и максимальное число Куранта около 0,869. Параметр `--order` задаёт число узлов на каждой полуоси скоростей. Для пространственной сетки допустимы положительные значения `--resolution`, кратные 16.
+Интервал вывода делится на целое число одинаковых шагов. В первом примере расчётная четверть содержит 13 392 ячейки. При `--interval 0.05` решатель автоматически выбирает 21 шаг между кадрами, $\Delta t=1/420$. Максимальное число Куранта составляет примерно 0,893.
 
 ## Длинный расчёт
 
@@ -75,9 +82,9 @@ python -m examples.channel.equilibrium --output runs/long --limit 450
 
 Здесь начальная концентрация справа по умолчанию равна $10^{-7}$. Для экономии памяти используется симметрия относительно перестановки $y$ и $z$. В выходном файле восстановлены все ячейки расчётной четверти.
 
-Каждую единицу времени проверяются максимумы $|n-1|$, $|T-1|$ и $|\mathbf u|$ по области. Для остановки все три величины должны оставаться в пределах $10^{-3}$ на протяжении десяти единиц времени. За это время размах средней концентрации справа должен быть не больше $2\cdot10^{-4}$. Режим `--mean-only` проверяет только близость этой средней к единице и её размах.
+Каждую единицу времени проверяются максимумы $|n-1|$, $|T-T_{\rm eq}|$ и $|\mathbf u|$ по области. Для остановки все три величины должны оставаться в пределах $10^{-3}$ на протяжении десяти единиц времени. За это время размах средней концентрации справа должен быть не больше $2\cdot10^{-4}$. Режим `--mean-only` проверяет только близость этой средней к единице и её размах.
 
-При достижении лимита до выхода на плато программа сохраняет состояние и сообщает об остановке. Для продолжения укажите ту же папку, параметры сеток и начальную концентрацию. Лимит задаёт конечное время.
+При достижении лимита до выхода на плато программа сохраняет состояние и сообщает об остановке. Для продолжения укажите ту же папку, параметры сеток и начальную концентрацию. Лимит задаёт конечное время. Старые архивы полей можно просматривать. Для продолжения расчёта нужна контрольная точка с той же равномерной сеткой, включая `nodes` и `cutoff`.
 
 ```sh
 python -m examples.channel.equilibrium --output runs/long --resume --limit 600

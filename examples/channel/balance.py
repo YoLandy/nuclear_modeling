@@ -11,10 +11,14 @@ from gas_relaxation.postprocessing.balance import FACES, NAMES, sample, setup
 OUTPUT = Path("runs/channel/balance")
 
 
-def run(output: Path = OUTPUT, *, order=8, resolution=16, right_density=1e-7, duration=10.0):
+def run(
+    output: Path = OUTPUT, *, nodes=16, cutoff=5.0, resolution=16, right_density=1e-7, duration=10.0
+):
     if not np.isfinite(duration) or duration <= 0:
         raise ValueError("Expected a positive finite duration.")
-    solver, state, cells, faces = setup(order, resolution=resolution, right_density=right_density)
+    solver, state, cells, faces = setup(
+        nodes, cutoff=cutoff, resolution=resolution, right_density=right_density
+    )
     steps = round(duration / state.dt)
     if not steps or not np.isclose(steps * state.dt, duration, atol=1e-12, rtol=0):
         raise ValueError("Choose a duration divisible by the step, e.g. a multiple of 0.05.")
@@ -48,7 +52,8 @@ def run(output: Path = OUTPUT, *, order=8, resolution=16, right_density=1e-7, du
         dt=state.dt,
         cells=cells,
         resolution=resolution,
-        velocity_order=order,
+        nodes=nodes,
+        cutoff=cutoff,
         right_density=right_density,
         corners=NAMES,
         faces=FACES,
@@ -68,7 +73,8 @@ def run(output: Path = OUTPUT, *, order=8, resolution=16, right_density=1e-7, du
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--order", type=int, default=8, help="Nodes per velocity half-axis")
+    parser.add_argument("--nodes", type=int, default=16, help="Nodes per momentum axis")
+    parser.add_argument("--cutoff", type=float, default=5.0, help="Momentum cutoff per axis")
     parser.add_argument("--resolution", type=int, default=16, help="Cells per channel width")
     parser.add_argument("--duration", type=float, default=10.0)
     parser.add_argument("--right-density", type=float, default=1e-7)

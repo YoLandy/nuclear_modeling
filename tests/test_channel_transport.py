@@ -2,47 +2,84 @@ import numpy as np
 import pytest
 
 from gas_relaxation import solve_channel
-from gas_relaxation.diagnostics import channel_moments
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.grids.momentum import GridSpec
+from gas_relaxation.model import Distribution, Species
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 
 @pytest.fixture(scope="module")
 def solver():
-    return FreeMolecularTransport(build_channel_mesh(), maxwell_rule(2))
+    return FreeMolecularTransport(build_channel_mesh(), nodes=4)
 
 
-def test_half_space_quadrature_and_mirrored_nodes():
-    rule = maxwell_rule(8)
-    v, w = rule.points, rule.weights
-    np.testing.assert_allclose(w.sum(), 1.0, atol=1e-14)
+@pytest.mark.parametrize("nodes,cutoff", [(16, 5.0), (24, 5.0), (8, 3.0)])
+def test_channel_uses_relaxation_nodes_and_maxwellian_weights(solver, nodes, cutoff):
+    channel = FreeMolecularTransport(solver.mesh, nodes=nodes, cutoff=cutoff)
+    gas = Species(1.0, 1.0, 1.0, 0.0, GridSpec((nodes,) * 3, cutoff))
+    bath = Distribution.maxwellian(gas)
+    v, w = channel.grid.points, channel.weights
+    np.testing.assert_array_equal(v, bath.grid.points)
+    np.testing.assert_array_equal(w, bath.values * bath.grid.cell_volume)
+    np.testing.assert_allclose(w.sum(), 1.0, atol=1e-14, rtol=0)
     np.testing.assert_allclose(w @ v, 0, atol=1e-14)
-    np.testing.assert_allclose(v.T @ (w[:, None] * v), np.eye(3), atol=1e-12)
-    np.testing.assert_allclose(w @ np.maximum(v, 0), 1 / np.sqrt(2 * np.pi), atol=1e-12)
-    for a, index in enumerate(rule.mirror):
+    for axis, index in enumerate(channel.mirror):
         reflected = v.copy()
-        reflected[:, a] *= -1
-        np.testing.assert_array_equal(v[index], reflected)
-        np.testing.assert_array_equal(w[index], w)
+        reflected[:, axis] *= -1
+        np.testing.assert_allclose(v[index], reflected, atol=2e-15, rtol=0)
+        np.testing.assert_allclose(w[index], w, atol=1e-16, rtol=0)
+        np.testing.assert_array_equal(index[index], np.arange(nodes**3))
+
+
+@pytest.mark.parametrize("nodes", [4, 16, 24])
+def test_isotropic_bath_and_one_way_flux_match_1d_midpoint_rule(solver, nodes):
+    channel = FreeMolecularTransport(solver.mesh, nodes=nodes)
+    x = (np.arange(nodes) + 0.5) * (10 / nodes) - 5
+    weights = np.exp(-(x**2) / 2)
+    weights /= weights.sum()
+    temperature = weights @ (x * x)
+    flux = weights @ np.maximum(x, 0)
+    v, w = channel.grid.points, channel.weights
+    np.testing.assert_allclose(v.T @ (w[:, None] * v), temperature * np.eye(3), rtol=0, atol=2e-13)
+    np.testing.assert_allclose(channel.equilibrium_temperature, temperature, rtol=0, atol=1e-14)
+    np.testing.assert_allclose(w @ np.maximum(v, 0), flux, rtol=0, atol=2e-14)
+    if nodes >= 16:
+        assert abs(temperature - 1) < 1.5e-5
+        assert abs(flux * np.sqrt(2 * np.pi) - 1) < (0.017 if nodes == 16 else 0.0074)
+
+
+@pytest.mark.parametrize("nodes", [2, 3, 5, 8.5])
+def test_channel_requires_even_grid(solver, nodes):
+    with pytest.raises(ValueError, match="even"):
+        FreeMolecularTransport(solver.mesh, nodes=nodes)
+
+
+@pytest.mark.parametrize("cutoff", [0, -1, np.inf, np.nan])
+def test_channel_rejects_invalid_cutoff(solver, cutoff):
+    with pytest.raises(ValueError, match="cutoff"):
+        FreeMolecularTransport(solver.mesh, cutoff=cutoff)
 
 
 def test_initial_thermal_state_and_vacuum(solver):
-    state = channel_moments(solver.initial(), solver.rule)
+    state = solver.fields(solver.initial())
     filled = solver.mesh.centers[:, 0] < 0.5
     np.testing.assert_allclose(state.density, filled)
     np.testing.assert_allclose(state.velocity[filled], 0.0, atol=1e-14)
-    np.testing.assert_allclose(state.temperature[filled], 1.0, atol=1e-12)
+    np.testing.assert_allclose(
+        state.temperature[filled], solver.equilibrium_temperature, rtol=0, atol=1e-12
+    )
     assert np.isnan(state.velocity[~filled]).all()
     assert np.isnan(state.temperature[~filled]).all()
 
 
-def test_rarefied_right_half_has_unit_temperature_and_no_drift(solver):
-    state = channel_moments(solver.initial(right_density=1e-7), solver.rule)
+def test_rarefied_right_half_has_bath_temperature_and_no_drift(solver):
+    state = solver.fields(solver.initial(right_density=1e-7))
     expected = np.where(solver.mesh.centers[:, 0] < 0.5, 1.0, 1e-7)
     np.testing.assert_allclose(state.density, expected, rtol=1e-13, atol=0)
     np.testing.assert_allclose(state.velocity, 0.0, atol=1e-14)
-    np.testing.assert_allclose(state.temperature, 1.0, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(
+        state.temperature, solver.equilibrium_temperature, rtol=0, atol=1e-12
+    )
 
 
 @pytest.mark.parametrize("bad", [-1e-7, np.inf, np.nan])
@@ -60,20 +97,23 @@ def test_rarefied_gas_matches_superposition_and_balance(solver):
     np.testing.assert_allclose(gas, eps + (1 - eps) * vacuum, rtol=1e-13, atol=1e-20)
     np.testing.assert_allclose(influx, (1 - eps) * reference_influx, atol=1e-14)
     initial_number = solver.mesh.volumes.sum() * (1 + eps) / 2
-    actual_number = np.sum(solver.mesh.volumes * (gas @ solver.rule.weights))
+    actual_number = np.sum(solver.mesh.volumes * (gas @ solver.weights))
     np.testing.assert_allclose(actual_number, initial_number + influx, rtol=0, atol=1e-13)
 
 
-def test_rarefied_run_keeps_vacuum_output_separate(tmp_path):
+def test_rarefied_run_keeps_vacuum_output_separate(tmp_path, solver):
     from examples.channel.run import OUTPUT, run
 
-    args = {"order": 2, "resolution": 16, "interval": 0.05, "duration": 0.05, "right_density": 1e-7}
+    args = {"nodes": 4, "resolution": 16, "interval": 0.05, "duration": 0.05, "right_density": 1e-7}
     with pytest.raises(ValueError, match="separate"):
         run(OUTPUT, **args)
     run(tmp_path, **args)
     with np.load(tmp_path / "fields.npz") as data:
         assert float(data["right_density"]) == 1e-7
-        np.testing.assert_allclose(data["temperature"][0], 1.0, atol=1e-12, rtol=0)
+        assert int(data["nodes"]) == 4 and float(data["cutoff"]) == 5
+        np.testing.assert_allclose(
+            data["temperature"][0], solver.equilibrium_temperature, atol=1e-12, rtol=0
+        )
         assert np.isfinite(data["temperature"]).all()
     balance = np.genfromtxt(tmp_path / "balance.csv", delimiter=",", names=True)
     np.testing.assert_allclose(balance["n_right_mean"][0], 1e-7, rtol=1e-13, atol=0)
@@ -115,33 +155,34 @@ def test_thermal_equilibrium_survives_all_boundaries(solver):
     np.testing.assert_allclose(g, 1.0, rtol=0, atol=1e-13)
 
 
-def test_cold_start_inlet_flux_is_analytic(solver):
+def test_cold_start_inlet_flux_matches_discrete_half_space(solver):
     # The only external source has unit area, n=1, T=1 and zero drift.
     g = np.zeros_like(solver.initial())
     dt = solver.dt_limit
     _, incoming = solver.advance(g, dt)
-    np.testing.assert_allclose(incoming, dt / np.sqrt(2 * np.pi), rtol=1e-12)
-    np.testing.assert_allclose(solver.mesh.volumes @ (g @ solver.rule.weights), incoming)
-    assert not g[:, solver.rule.points[:, 0] < 0].any()
+    flux = solver.weights @ np.maximum(solver.grid.points[:, 0], 0)
+    np.testing.assert_allclose(incoming, dt * flux, rtol=1e-12, atol=0)
+    np.testing.assert_allclose(solver.mesh.volumes @ (g @ solver.weights), incoming)
+    assert not g[:, solver.grid.points[:, 0] < 0].any()
 
 
 def test_nonuniform_distribution_preserves_number_except_at_ah(solver):
     rng = np.random.default_rng(1234)
     g = rng.uniform(size=solver.initial().shape)
-    mass = solver.mesh.volumes @ (g @ solver.rule.weights)
+    mass = solver.mesh.volumes @ (g @ solver.weights)
     steps, added = solver.advance(g, 5 * solver.dt_limit)
     assert steps == 5
     assert 0 <= g.min() <= g.max() <= 1 + 1e-13
     np.testing.assert_allclose(
-        solver.mesh.volumes @ (g @ solver.rule.weights), mass + added, rtol=0, atol=5e-14
+        solver.mesh.volumes @ (g @ solver.weights), mass + added, rtol=0, atol=5e-14
     )
 
 
 def test_boundary_traces_against_face_flux_formula(solver):
     """Use an independent face-by-face update with physical area vectors."""
     mesh = solver.mesh
-    v = solver.rule.points
-    weights = solver.rule.weights
+    v = solver.grid.points
+    weights = solver.weights
     dt = solver.dt_limit * 0.75
     g = np.random.default_rng(730).random(solver.initial().shape)
     result = g.copy()
@@ -181,7 +222,7 @@ def test_first_step_across_partition(solver):
     solver.advance(g, dt)
     # Only positive normal velocities cross into the first empty layer.
     first_empty = np.isclose(mesh.centers[:, 0], 0.5 + 0.5 / mesh.resolution)
-    expected = dt * mesh.resolution * np.maximum(solver.rule.points[:, 0], 0)
+    expected = dt * mesh.resolution * np.maximum(solver.grid.points[:, 0], 0)
     np.testing.assert_allclose(g[first_empty], np.broadcast_to(expected, g[first_empty].shape))
     assert not g[mesh.centers[:, 0] > 0.5 + 1 / mesh.resolution].any()
 
@@ -202,7 +243,7 @@ def test_channel_result_tracks_every_saved_time(solver):
         assert sample.t == result.times[i]
         assert sample.steps == steps
         assert abs(sample.residual) < 1e-12
-        expected = channel_moments(g, solver.rule)
+        expected = solver.fields(g)
         for key in ("density", "velocity", "temperature"):
             np.testing.assert_array_equal(getattr(result.fields, key)[i], getattr(expected, key))
 
@@ -213,5 +254,5 @@ def test_invalid_sampling_leaves_previous_output_intact(tmp_path):
     path = tmp_path / "balance.csv"
     path.write_text("previous run")
     with pytest.raises(ValueError, match="multiple"):
-        run(tmp_path, order=2, resolution=16, interval=0.05, duration=0.075)
+        run(tmp_path, nodes=4, resolution=16, interval=0.05, duration=0.075)
     assert path.read_text() == "previous run"

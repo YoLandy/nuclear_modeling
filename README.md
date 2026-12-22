@@ -14,11 +14,11 @@ source .venv/bin/activate
 python -m pip install -e '.[test]'
 python -m pytest -q
 python -m examples.transport.pulse --frames 81 --no-gif
-python -m examples.channel.run --order 2 --duration 0.5 --right-density 1e-7 --output runs/demo-channel
+python -m examples.channel.run --nodes 4 --duration 0.5 --right-density 1e-7 --output runs/demo-channel
 python -m examples.channel.fields runs/demo-channel/fields.npz --times 0 0.25 0.5
 ```
 
-Результаты появятся в `runs/`. В примере с каналом использовано мало узлов по скорости для быстрой проверки. Параметры основного расчёта приведены в [описании канала](docs/channel.md).
+Результаты появятся в `runs/`. Для быстрой проверки канала взято всего 4³ узла по импульсу. Для расчёта полей начните с [примера на 16³ узлах](docs/channel.md).
 
 ## С чего начать чтение кода
 
@@ -26,7 +26,7 @@ python -m examples.channel.fields runs/demo-channel/fields.npz --times 0 0.25 0.
 
 | Подпакет | Что в нём |
 |---|---|
-| [grids](src/gas_relaxation/grids/) | Сетки импульсов, скоростей и геометрия канала |
+| [grids](src/gas_relaxation/grids/) | Равномерная сетка по импульсам и пространственная сетка канала |
 | [collisions](src/gas_relaxation/collisions/) | Выборка пар, проекции и обновление распределений |
 | [transport](src/gas_relaxation/transport/) | Upwind, TVD minmod и граничные условия |
 | [solvers](src/gas_relaxation/solvers/) | Однородная смесь, периодическая задача, ударная волна и канал |

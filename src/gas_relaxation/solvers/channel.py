@@ -1,8 +1,8 @@
 """First-order free molecular transport with unit-temperature Maxwell boundaries.
 
 The evolved unknown is g = f / M, where M is the unit-density Maxwellian.
-The velocity quadrature already includes M. This representation is specific to
-the isothermal inlet and walls of this test, not a general collision solver.
+With unit mass the velocities are the nodes of the same uniform momentum
+grid as in relaxation. The integration weights include the Maxwellian M.
 """
 
 from collections.abc import Callable
@@ -23,8 +23,8 @@ from ..grids.channel import (
     UPSTREAM,
     ChannelMesh,
 )
-from ..grids.velocity import VelocityRule
-from ..model import Floats
+from ..grids.momentum import GridSpec
+from ..model import Distribution, Floats, Species
 from ..transport.finite_volume import advance_full, advance_symmetric
 
 
@@ -37,13 +37,31 @@ def _initial_distribution(x: Floats, velocity_count: int, right_density: float) 
 
 
 class FreeMolecularTransport:
-    """Static finite-volume stencil on hexes and triangular prisms."""
+    """Upwind transport on hexes and triangular prisms with a unit-mass gas.
 
-    def __init__(self, mesh: ChannelMesh, rule: VelocityRule, *, cfl: float = 0.9):
+    Each momentum axis uses `nodes` cell centres in [-cutoff, cutoff].
+    An even count keeps the two signs of p_x in equal contiguous blocks.
+    """
+
+    def __init__(
+        self, mesh: ChannelMesh, nodes: int = 16, *, cutoff: float = 5.0, cfl: float = 0.9
+    ):
         if not 0 < cfl <= 1:
             raise ValueError("CFL must be in (0, 1].")
+        if not isinstance(nodes, Integral) or nodes < 4 or nodes % 2:
+            raise ValueError("The channel needs an even number of nodes per axis, at least 4.")
         self.mesh = mesh
-        self.rule = rule
+        spec = GridSpec((nodes,) * 3, cutoff)
+        gas = Species(mass=1.0, concentration=1.0, temperature=1.0, drift_x=0.0, grid=spec)
+        bath = Distribution.maxwellian(gas)
+        self.grid = bath.grid
+        self.weights = bath.values * self.grid.cell_volume
+        # The truncated midpoint rule reproduces unit density, but T is approximate.
+        speed_squared = np.sum(self.grid.points**2, axis=1)
+        self.equilibrium_temperature = float(self.weights @ speed_squared / 3)
+        indices = np.arange(len(self.grid.points)).reshape(spec.shape)
+        self.mirror = np.stack([np.flip(indices, axis=i).ravel() for i in range(3)])
+
         interior = mesh.neighbor >= 0
         # One record for each cell-face incidence, normal pointing out of that cell.
         cell = np.r_[mesh.owner, mesh.neighbor[interior]]
@@ -64,7 +82,7 @@ class FreeMolecularTransport:
         counts = np.zeros((len(mesh.volumes), len(unique)), dtype=np.int16)
         np.add.at(counts, (cell, self.kind), 1)
         shapes, self.shape = np.unique(counts, axis=0, return_inverse=True)
-        normal_speed = unique @ rule.points.T
+        normal_speed = unique @ self.grid.points.T
         self.in_rate = np.maximum(-normal_speed, 0.0)
         out_rate = np.maximum(normal_speed, 0.0)
         self.loss_rate = shapes @ out_rate
@@ -72,12 +90,16 @@ class FreeMolecularTransport:
             raise ValueError("Unbalanced face rates for a cell shape.")
         self.max_rate = float(self.loss_rate.max())
         self.dt_limit = cfl / self.max_rate
-        self.out_weight = out_rate * rule.weights
-        self.wall_weights = self.out_weight / (self.in_rate @ rule.weights)[:, None]
+        self.out_weight = out_rate * self.weights
+        self.wall_weights = self.out_weight / (self.in_rate @ self.weights)[:, None]
 
     def initial(self, right_density: float = 0.0) -> Floats:
         """At rest, T=1, with densities 1 and right_density across x/W=0.5."""
-        return _initial_distribution(self.mesh.centers[:, 0], len(self.rule.weights), right_density)
+        return _initial_distribution(self.mesh.centers[:, 0], len(self.weights), right_density)
+
+    def fields(self, g: Floats) -> ChannelFields:
+        """Evaluate the moments of f = g M in each supplied spatial cell."""
+        return channel_moments(g, self.grid, self.weights)
 
     def _step_count(self, interval: float) -> int:
         if not np.isfinite(interval) or interval <= 0:
@@ -90,13 +112,13 @@ class FreeMolecularTransport:
 
     def advance(self, g: Floats, interval: float) -> tuple[int, float]:
         """Advance g in place. Return the step count and integrated net influx at AH."""
-        if g.shape != (len(self.mesh.volumes), len(self.rule.weights)) or g.dtype != np.float64:
-            raise ValueError("Expected a float64 distribution for this mesh and velocity rule.")
+        if g.shape != (len(self.mesh.volumes), len(self.weights)) or g.dtype != np.float64:
+            raise ValueError("Expected a float64 distribution for this mesh and momentum grid.")
         steps = self._step_count(interval)
         dt = interval / steps
         inflow = dt * self.in_rate
         retain = 1.0 - dt * self.loss_rate
-        flux_in = inflow @ self.rule.weights
+        flux_in = inflow @ self.weights
         flux_out = dt * self.out_weight
         scratch = np.empty_like(g)
         current, target = g, scratch
@@ -112,7 +134,7 @@ class FreeMolecularTransport:
                 inflow,
                 self.wall_weights,
                 self.axis,
-                self.rule.mirror,
+                self.mirror,
                 retain,
                 self.shape,
                 self.mesh.volumes,
@@ -141,7 +163,7 @@ class SymmetricChannel:
         self.solver = solver
         self.dt = dt
         self.right_density = right_density
-        mesh, rule = solver.mesh, solver.rule
+        mesh = solver.mesh
         x, y, z = mesh.centers.T
         self.keep = keep = np.flatnonzero(y <= z)
         # Integer keys also distinguish the two triangles within a square.
@@ -149,15 +171,9 @@ class SymmetricChannel:
         index = {tuple(xyz[i]): k for k, i in enumerate(keep)}
         self.mapping = np.array([index[a, min(b, c), max(b, c)] for a, b, c in xyz])
         self.swap = y > z
-        width = round(len(rule.points) ** (1 / 3))
-        self.perm = np.arange(width**3).reshape((width,) * 3).swapaxes(1, 2).ravel()
-        if not np.array_equal(rule.points[self.perm], rule.points[:, [0, 2, 1]]):
-            raise ValueError("Expected velocities symmetric under interchange of y and z.")
-        if not np.allclose(rule.weights[self.perm], rule.weights, rtol=1e-14, atol=0):
-            raise ValueError("Expected symmetric velocity weights.")
-        if not np.array_equal(rule.points[:, 0] < 0, np.arange(width**3) < width**3 // 2):
-            raise ValueError("Expected negative then positive x velocities in equal groups.")
-        perms = np.vstack((rule.mirror, self.perm))
+        indices = np.arange(len(solver.weights)).reshape(solver.grid.spec.shape)
+        self.perm = indices.swapaxes(1, 2).ravel()
+        perms = np.vstack((solver.mirror, self.perm))
         first = x[keep] < 0
         sizes = np.diff(solver.offsets)
         offsets = np.r_[0, np.cumsum(sizes[keep])]
@@ -196,7 +212,7 @@ class SymmetricChannel:
             volumes,
             order,
         )
-        self.g = _initial_distribution(x[keep], len(rule.weights), right_density)
+        self.g = _initial_distribution(x[keep], len(solver.weights), right_density)
         self.scratch = self.g.copy()
 
     def restore(self, g: Floats) -> None:
@@ -226,7 +242,7 @@ class SymmetricChannel:
 
     def fields(self) -> ChannelFields:
         """Recover full moments without allocating the full distribution."""
-        reduced = channel_moments(self.g, self.solver.rule)
+        reduced = self.solver.fields(self.g)
         velocity = self.expand_vectors(reduced.velocity)
         return ChannelFields(
             reduced.density[self.mapping], velocity, reduced.temperature[self.mapping]
@@ -296,7 +312,7 @@ def solve_channel(
             dt = interval / nsteps
             steps += nsteps
             number_in += added
-        current = channel_moments(g, solver.rule)
+        current = solver.fields(g)
         fields.density[j] = current.density
         fields.velocity[j] = current.velocity
         fields.temperature[j] = current.temperature

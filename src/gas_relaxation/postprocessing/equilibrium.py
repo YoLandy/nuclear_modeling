@@ -31,7 +31,17 @@ def converged(rows):
     )
 
 
-def measure(t, mesh: ChannelMesh, n, u, temp, net, right_density=RIGHT_DENSITY):
+def measure(
+    t,
+    mesh: ChannelMesh,
+    n,
+    u,
+    temp,
+    net,
+    right_density=RIGHT_DENSITY,
+    *,
+    equilibrium_temperature=1.0,
+):
     """Track global conservation and a probe next to the downstream membrane."""
     corner = np.argmin(np.sum((mesh.centers - [1.0, 1.0, 1.0]) ** 2, axis=1))
     # The two reservoirs and the channel halves have equal volumes on each side.
@@ -62,7 +72,7 @@ def measure(t, mesh: ChannelMesh, n, u, temp, net, right_density=RIGHT_DENSITY):
         "n_channel": mean(CHANNEL),
         "n_right": mean(DOWNSTREAM),
         "density_error": np.max(np.abs(n - 1)),
-        "temperature_error": np.max(np.abs(temp - 1)),
+        "temperature_error": np.max(np.abs(temp - equilibrium_temperature)),
         "max_speed": np.linalg.norm(u, axis=1).max(),
         "n_corner": n[corner],
         "ux_corner": u[corner, 0],

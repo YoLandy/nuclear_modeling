@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from gas_relaxation.postprocessing.streamlines import (
     clear_segment,
@@ -121,7 +122,8 @@ def test_long_series_retains_every_frame_and_checks_overlap():
             "zones": np.array([13]),
             "resolution": np.array(16),
             "right_density": np.array(1e-7),
-            "velocity_order": np.array(8),
+            "nodes": np.array(16),
+            "cutoff": np.array(5.0),
             "density": times[:, None] / 270,
             "velocity": np.tile(times[:, None, None], (1, 1, 3)),
         }
@@ -185,7 +187,7 @@ def test_vacuum_does_not_contaminate_occupied_half_of_split_prism():
     assert frame["mean"] == 0.5
 
 
-def _archive(tmp_path, name, times, resolution=16):
+def _archive(tmp_path, name, times, resolution=16, *, grid=None):
     path = tmp_path / name
     np.savez(
         path,
@@ -195,7 +197,7 @@ def _archive(tmp_path, name, times, resolution=16):
         zones=np.array([13]),
         resolution=resolution,
         right_density=0.0,
-        velocity_order=6,
+        **(grid if grid is not None else {"nodes": 12, "cutoff": 5.0}),
         density=np.array(times)[:, None],
         velocity=np.zeros((len(times), 1, 3)),
     )
@@ -215,7 +217,7 @@ def _viewer_data(path):
 def test_viewer_supports_one_frame_and_independent_grid_timelines(tmp_path):
     from examples.channel.streamlines import main
 
-    first = _archive(tmp_path, "first.npz", [0.425])
+    first = _archive(tmp_path, "first.npz", [0.425], grid={"velocity_order": 6})
     main([first])
     assert _viewer_data(tmp_path / "flow.html")["16"]["frames"][0]["t"] == 0.425
 
@@ -224,6 +226,7 @@ def test_viewer_supports_one_frame_and_independent_grid_timelines(tmp_path):
     main([first, second, "--output", str(output)])
     data = _viewer_data(output)
     assert data["16"]["nodes"] == 12
+    assert data["32"]["nodes"] == 12
     assert len(data["16"]["frames"]) == 1
     assert [f["t"] for f in data["32"]["frames"]] == [0.0, 0.125, 3.75]
 
@@ -236,3 +239,16 @@ def test_viewer_combines_interleaved_times_with_an_overlap(tmp_path):
     main([first, second])
     data = _viewer_data(tmp_path / "flow.html")
     assert [f["t"] for f in data["16"]["frames"]] == [0.0, 0.3, 2.0, 4.5, 8.0]
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [{"nodes": 16, "cutoff": 5.0}, {"nodes": 12, "cutoff": 4.0}, {"velocity_order": 6}],
+)
+def test_viewer_cannot_splice_incompatible_momentum_grids(tmp_path, grid):
+    from examples.channel.streamlines import main
+
+    first = _archive(tmp_path, "first.npz", [0.0])
+    second = _archive(tmp_path, "second.npz", [1.0], grid=grid)
+    with pytest.raises(ValueError, match="momentum grids"):
+        main([first, second])

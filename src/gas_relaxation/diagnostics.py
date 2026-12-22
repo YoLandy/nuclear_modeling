@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .grids.velocity import VelocityRule
+from .grids.momentum import MomentumGrid
 from .model import Distribution, Floats
 
 
@@ -34,14 +34,14 @@ class ChannelFields:
     temperature: Floats
 
 
-def channel_moments(g: Floats, rule: VelocityRule) -> ChannelFields:
+def channel_moments(g: Floats, grid: MomentumGrid, weights: Floats) -> ChannelFields:
     """Number density, mean velocity and temperature for m=k_B=1.
 
     In vacuum neither velocity nor temperature is defined.
     """
-    n = g @ rule.weights
-    v = rule.points
-    means = g @ (rule.weights[:, None] * np.column_stack((v, (v * v).sum(axis=1))))
+    n = g @ weights
+    v = grid.points
+    means = g @ (weights[:, None] * np.column_stack((v, (v * v).sum(axis=1))))
     vacuum = n == 0
     means[vacuum] = np.nan
     means /= np.where(vacuum, 1.0, n)[:, None]

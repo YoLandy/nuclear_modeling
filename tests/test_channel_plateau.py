@@ -3,17 +3,15 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.diagnostics import channel_moments
 from gas_relaxation.grids.channel import DOWNSTREAM, build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.postprocessing.equilibrium import plateau
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
-from gas_relaxation.solvers.filling import solve_filling
+from gas_relaxation.solvers.filling import BALANCE_COLUMNS, solve_filling
 
 
 @pytest.fixture(scope="module")
 def solver():
-    return FreeMolecularTransport(build_channel_mesh(), maxwell_rule(2))
+    return FreeMolecularTransport(build_channel_mesh(), nodes=4)
 
 
 def test_symmetry_matches_all_cells_and_inlet(solver):
@@ -28,8 +26,8 @@ def test_symmetry_matches_all_cells_and_inlet(solver):
         np.testing.assert_allclose(added, net, atol=5e-15, rtol=0)
     assert net > 1e-6
     np.testing.assert_allclose(g, reduced.expand(), atol=1e-13, rtol=0)
-    n = (reduced.g @ solver.rule.weights)[reduced.mapping]
-    np.testing.assert_allclose(n, g @ solver.rule.weights, atol=1e-13, rtol=0)
+    n = (reduced.g @ solver.weights)[reduced.mapping]
+    np.testing.assert_allclose(n, g @ solver.weights, atol=1e-13, rtol=0)
 
 
 def test_total_deficit_bounds_future_right_deficit(solver):
@@ -42,7 +40,7 @@ def test_total_deficit_bounds_future_right_deficit(solver):
         added = reduced.advance(35)
         assert added >= -1e-14
         deficit -= added
-        n = (reduced.g @ solver.rule.weights)[reduced.mapping]
+        n = (reduced.g @ solver.weights)[reduced.mapping]
         assert n.max() <= 1 + 1e-13
         np.testing.assert_allclose(weights @ (1 - n), deficit, atol=1e-13, rtol=0)
         right_shortfall = 1 - np.average(n[right], weights=weights[right])
@@ -68,17 +66,21 @@ def test_resumed_run_matches_uninterrupted(tmp_path, stop, end):
     full = tmp_path / "full"
     for output, limit, resume in [(split, stop, False), (split, end, True), (full, end, False)]:
         with pytest.raises(RuntimeError, match="before reaching"):
-            solve_filling(output, order=2, limit=limit, resume=resume)
+            solve_filling(output, nodes=4, cutoff=3.0, limit=limit, resume=resume)
     with np.load(split / "fields.npz") as a, np.load(full / "fields.npz") as b:
+        assert a["nodes"] == 4 and a["cutoff"] == 3.0
         for field in ("times", "density", "temperature", "velocity"):
             np.testing.assert_array_equal(a[field], b[field])
     with np.load(split / "restart.npz") as a, np.load(full / "restart.npz") as b:
+        assert a["nodes"] == 4 and a["cutoff"] == 3.0
         np.testing.assert_array_equal(a["g"], b["g"])
         np.testing.assert_allclose(a["history"], b["history"], atol=1e-14, rtol=0)
     a, b = [
         np.loadtxt(folder / "balance.csv", delimiter=",", skiprows=1) for folder in (split, full)
     ]
     np.testing.assert_allclose(a, b, atol=1e-14, rtol=0)
+    # The initial gas is thermal on the chosen discrete grid, even at coarse resolution.
+    assert b[0, BALANCE_COLUMNS.index("temperature_error")] < 1e-13
 
 
 @pytest.mark.parametrize("right_density", [0.0, 1e-7])
@@ -86,6 +88,6 @@ def test_reduced_fields_match_full_moments(solver, right_density):
     state = SymmetricChannel(solver, solver.time_step(), right_density=right_density)
     state.advance(20)
     reduced = state.fields()
-    full = channel_moments(state.expand(), solver.rule)
+    full = solver.fields(state.expand())
     for key in ("density", "temperature", "velocity"):
         np.testing.assert_allclose(getattr(reduced, key), getattr(full, key), atol=2e-13, rtol=0)

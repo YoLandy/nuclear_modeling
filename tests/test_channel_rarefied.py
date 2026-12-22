@@ -3,25 +3,30 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.diagnostics import channel_moments as moments
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.postprocessing.sections import add_background, diagonal_velocity, longitudinal
+from gas_relaxation.solvers.channel import FreeMolecularTransport
 
 
 @pytest.mark.parametrize("eps", [1e-7, 0.25, 1.0])
 def test_mixed_fields_include_drift_energy(eps):
-    rule = maxwell_rule(4)
+    solver = FreeMolecularTransport(build_channel_mesh(), nodes=8)
     # Nonzero drift, near-vacuum with comparable background, and pure vacuum.
-    beam = (rule.points[:, 0] > 0).astype(float)
+    beam = (solver.grid.points[:, 0] > 0).astype(float)
     g = np.stack([beam, 2e-7 * beam, np.zeros_like(beam)])
-    before = moments(g, rule)
-    expected = moments(eps + (1 - eps) * g, rule)
-    n, u, temp = add_background(before.density, before.velocity, before.temperature, eps)
+    before = solver.fields(g)
+    expected = solver.fields(eps + (1 - eps) * g)
+    n, u, temp = add_background(
+        before.density,
+        before.velocity,
+        before.temperature,
+        eps,
+        equilibrium_temperature=solver.equilibrium_temperature,
+    )
     np.testing.assert_allclose(n, expected.density, atol=0, rtol=1e-13)
     np.testing.assert_allclose(u, expected.velocity, atol=1e-13, rtol=0)
     np.testing.assert_allclose(temp, expected.temperature, atol=2e-13, rtol=0)
-    assert temp[-1] == 1
+    assert temp[-1] == solver.equilibrium_temperature
 
 
 def test_dilute_cells_are_visible_and_solid_is_masked():

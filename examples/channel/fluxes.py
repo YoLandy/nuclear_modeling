@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 
 from gas_relaxation.grids.channel import END_WALL, build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.postprocessing.fluxes import currents, fg_flux
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 
@@ -17,7 +16,8 @@ OUTPUT = Path("runs/channel/fluxes")
 def run(
     output: Path = OUTPUT,
     *,
-    order=8,
+    nodes=16,
+    cutoff=5.0,
     resolution=16,
     right_density=1e-7,
     duration=10.0,
@@ -28,8 +28,8 @@ def run(
     count = round(duration / interval)
     if count < 1 or not np.isclose(count * interval, duration, rtol=0, atol=1e-12):
         raise ValueError("Duration must be a positive multiple of the output interval.")
-    mesh, rule = build_channel_mesh(resolution), maxwell_rule(order)
-    solver = FreeMolecularTransport(mesh, rule)
+    mesh = build_channel_mesh(resolution)
+    solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
     # Preserve the same step as the main run for intervals divisible by 0.05.
     dt = solver.time_step()
     if not np.isclose(round(interval / dt) * dt, interval, rtol=1e-12, atol=0):
@@ -44,7 +44,7 @@ def run(
     backward = np.empty_like(forward)
     toward = np.empty((len(times), len(owners)))
     away = np.empty_like(toward)
-    momentum_weights = rule.weights[:, None] * rule.points
+    momentum_weights = solver.weights[:, None] * solver.grid.points
     output.mkdir(exist_ok=True, parents=True)
     with (output / "balance.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
@@ -63,7 +63,7 @@ def run(
         for k, t in enumerate(times):
             if k:
                 state.advance(steps)
-            positive, negative = currents(state.g, rule)
+            positive, negative = currents(state.g, solver)
             forward[k] = state.expand_vectors(positive)
             backward[k] = state.expand_vectors(negative)
             toward[k], away[k] = fg_flux(solver, state.g[state.mapping[owners]])
@@ -92,7 +92,8 @@ def run(
         zones=mesh.zones,
         volumes=mesh.volumes,
         resolution=resolution,
-        velocity_order=order,
+        nodes=nodes,
+        cutoff=cutoff,
         dt=dt,
         right_density=right_density,
         forward=forward,
@@ -107,7 +108,8 @@ def run(
         t=times[-1],
         dt=dt,
         resolution=resolution,
-        velocity_order=order,
+        nodes=nodes,
+        cutoff=cutoff,
         right_density=right_density,
         g=state.g,
     )
@@ -116,7 +118,8 @@ def run(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--order", type=int, default=8, help="Nodes per velocity half-axis")
+    parser.add_argument("--nodes", type=int, default=16, help="Nodes per momentum axis")
+    parser.add_argument("--cutoff", type=float, default=5.0, help="Momentum cutoff per axis")
     parser.add_argument("--resolution", type=int, default=16, help="Cells per channel width")
     parser.add_argument("--duration", type=float, default=10.0)
     parser.add_argument("--interval", type=float, default=0.25)

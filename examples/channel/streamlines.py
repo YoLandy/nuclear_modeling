@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.postprocessing.streamlines import long_fields, snapshot
+from gas_relaxation.postprocessing.streamlines import archive_grid, long_fields, snapshot
 
 TEMPLATE = Path(__file__).with_name("streamlines_3d.html")
 
@@ -37,7 +37,8 @@ def _series(source, continuation=None):
         _compact(snapshot(centers, volumes, n, u, resolution, t))
         for t, n, u in zip(times, density, velocity, strict=True)
     ]
-    return {"nodes": 2 * int(source["velocity_order"]), "frames": frames}
+    nodes, _ = archive_grid(source)
+    return {"nodes": nodes, "frames": frames}
 
 
 def write_viewer(source: Path, output: Path, second: Path | None = None) -> None:

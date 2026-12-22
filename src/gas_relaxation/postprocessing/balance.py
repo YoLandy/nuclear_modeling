@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..grids.channel import END_WALL, INTERIOR, MEMBRANE, PITCH_SYMMETRY, build_channel_mesh
-from ..grids.velocity import maxwell_rule
 from ..solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 NAMES = ("DE", "FG")
@@ -39,7 +38,7 @@ class Face:
 
 def corner_stencil(solver, state, cell):
     """Orient mesh area vectors independently of the step kernel."""
-    mesh, rule = solver.mesh, solver.rule
+    mesh = solver.mesh
     if state.swap[cell]:
         raise ValueError("Expected a corner in the stored symmetry sector.")
     faces = {}
@@ -50,7 +49,7 @@ def corner_stencil(solver, state, cell):
         axis = np.argmax(abs(area_vector))
         if np.count_nonzero(area_vector) != 1:
             raise ValueError("Expected an axis-aligned corner cell.")
-        s = rule.points @ (area_vector / area)
+        s = solver.grid.points @ (area_vector / area)
         tag = mesh.tags[f]
         donor, perm, wall = cell, None, None
         if tag == INTERIOR:
@@ -58,7 +57,7 @@ def corner_stencil(solver, state, cell):
             if state.swap[donor]:
                 perm = state.perm
         elif tag == PITCH_SYMMETRY:
-            perm = rule.mirror[axis]
+            perm = solver.mirror[axis]
         elif tag in (MEMBRANE, END_WALL):
             # Use the same incoming boundary value as the numerical update.
             section = slice(solver.offsets[cell], solver.offsets[cell + 1])
@@ -73,16 +72,16 @@ def corner_stencil(solver, state, cell):
             state.mapping[donor],
             perm,
             wall,
-            rule.weights * np.maximum(-s, 0.0),
-            rule.weights * np.maximum(s, 0.0),
+            solver.weights * np.maximum(-s, 0.0),
+            solver.weights * np.maximum(s, 0.0),
         )
     return [faces[k] for k in range(6)]
 
 
-def setup(order=8, *, resolution=16, right_density=1e-7):
+def setup(nodes=16, *, cutoff=5.0, resolution=16, right_density=1e-7):
     """Locate the DE and FG corners on the diagonal of the right reservoir."""
     mesh = build_channel_mesh(resolution)
-    solver = FreeMolecularTransport(mesh, maxwell_rule(order))
+    solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
     state = SymmetricChannel(solver, solver.time_step(), right_density=right_density)
     cells = np.array(
         [np.argmin(np.linalg.norm(mesh.centers - [x, 1, 1], axis=1)) for x in (1.0, 2.5)]
@@ -98,8 +97,7 @@ def sample(solver, state, cells, faces):
     currents = np.array(
         [[face.currents(state.g, own) for face in stencil] for own, stencil in zip(g, faces)]
     )
-    weights = solver.rule.weights
-    before = g @ weights
+    before = g @ solver.weights
     state.advance(1)
-    after = state.g[rows] @ weights
+    after = state.g[rows] @ solver.weights
     return before, after, currents

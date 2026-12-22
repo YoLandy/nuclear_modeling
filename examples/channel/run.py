@@ -8,7 +8,6 @@ from time import perf_counter
 import numpy as np
 
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.solvers.channel import ChannelBalance, FreeMolecularTransport, solve_channel
 
 OUTPUT = Path("runs/channel")
@@ -16,19 +15,21 @@ OUTPUT = Path("runs/channel")
 
 def run(
     output: Path,
-    order: int,
+    nodes: int,
     resolution: int,
     interval: float,
     duration: float,
     right_density: float = 0.0,
+    cutoff: float = 5.0,
 ):
     if right_density != 0 and output.resolve() == OUTPUT.resolve():
         raise ValueError("Choose a separate --output directory for a nonzero right density.")
     start = perf_counter()
     mesh = build_channel_mesh(resolution)
-    rule = maxwell_rule(order)
-    solver = FreeMolecularTransport(mesh, rule)
-    print(f"{len(mesh.cells)} cells, {len(rule.points)} velocities, max dt {solver.dt_limit:.8f}")
+    solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
+    print(
+        f"{len(mesh.cells)} cells, {len(solver.grid.points)} velocities, max dt {solver.dt_limit:.8f}"
+    )
 
     def record(row: ChannelBalance) -> None:
         print(
@@ -58,7 +59,8 @@ def run(
         volumes=mesh.volumes,
         zones=mesh.zones,
         resolution=resolution,
-        velocity_order=order,
+        nodes=nodes,
+        cutoff=cutoff,
         right_density=right_density,
         density=result.fields.density,
         velocity=result.fields.velocity,
@@ -69,7 +71,8 @@ def run(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--order", type=int, default=8, help="Nodes per velocity half-axis")
+    parser.add_argument("--nodes", type=int, default=16, help="Nodes per momentum axis")
+    parser.add_argument("--cutoff", type=float, default=5.0, help="Momentum cutoff per axis")
     parser.add_argument("--resolution", type=int, default=16, help="Cells per channel width")
     parser.add_argument("--interval", type=float, default=0.05)
     parser.add_argument("--duration", type=float, default=4.0)

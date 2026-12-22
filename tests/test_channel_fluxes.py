@@ -1,45 +1,47 @@
 """Control cases for the two half-range number currents and their 3D lines."""
 
 import numpy as np
+import pytest
 
 from examples.channel.flux_viewer import interpolate, trace
-from gas_relaxation.diagnostics import channel_moments as moments
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.postprocessing.fluxes import currents, fg_flux
 from gas_relaxation.solvers.channel import FreeMolecularTransport
 
 
-def test_stationary_maxwellian_has_two_opposed_nonzero_currents():
-    rule = maxwell_rule(4)
-    g = np.ones((1, len(rule.weights)))
-    plus, minus = currents(g, rule)
-    expected = np.array([[1 / np.sqrt(2 * np.pi), 0.0, 0.0]])
-    np.testing.assert_allclose(plus, expected, atol=1e-14)
-    np.testing.assert_allclose(minus, -expected, atol=1e-14)
+@pytest.fixture(scope="module")
+def solver():
+    return FreeMolecularTransport(build_channel_mesh(), nodes=8, cutoff=5.0)
 
 
-def test_currents_reconstruct_all_three_momentum_components():
-    rule = maxwell_rule(3)
-    g = np.random.default_rng(145).random((7, len(rule.weights)))
-    plus, minus = currents(g, rule)
-    fields = moments(g, rule)
+def test_stationary_maxwellian_has_two_opposed_nonzero_currents(solver):
+    g = np.ones((1, len(solver.weights)))
+    plus, minus = currents(g, solver)
+    # In equilibrium the two transverse sums cancel in the normalization.
+    vx = (np.arange(8) + 0.5) * (10 / 8) - 5
+    flux = np.average(np.maximum(vx, 0), weights=np.exp(-0.5 * vx**2))
+    expected = np.array([[flux, 0.0, 0.0]])
+    np.testing.assert_allclose(plus, expected, rtol=0, atol=1e-14)
+    np.testing.assert_allclose(minus, -expected, rtol=0, atol=1e-14)
+
+
+def test_currents_reconstruct_all_three_momentum_components(solver):
+    g = np.random.default_rng(145).random((7, len(solver.weights)))
+    plus, minus = currents(g, solver)
+    fields = solver.fields(g)
     assert np.all(plus[:, 0] > 0) and np.all(minus[:, 0] < 0)
     np.testing.assert_allclose(
         plus + minus, fields.density[:, None] * fields.velocity, rtol=0, atol=1e-14
     )
-    positive = rule.points[:, 0] > 0
-    np.testing.assert_allclose(
-        plus, (g[:, positive] * rule.weights[positive]) @ rule.points[positive], rtol=0, atol=1e-14
-    )
+    positive = solver.grid.points[:, 0] > 0
+    expected = (g[:, positive] * solver.weights[positive]) @ solver.grid.points[positive]
+    np.testing.assert_allclose(plus, expected, rtol=0, atol=1e-14)
 
 
-def test_wall_normal_flux_cancels_even_with_unequal_currents_in_last_cell():
-    rule = maxwell_rule(3)
-    solver = FreeMolecularTransport(build_channel_mesh(16), rule)
-    g = np.random.default_rng(78).random((3, len(rule.weights)))
-    g[:, rule.points[:, 0] < 0] = 0.0
-    plus, minus = currents(g, rule)
+def test_wall_normal_flux_cancels_even_with_unequal_currents_in_last_cell(solver):
+    g = np.random.default_rng(78).random((3, len(solver.weights)))
+    g[:, solver.grid.points[:, 0] < 0] = 0.0
+    plus, minus = currents(g, solver)
     toward, away = fg_flux(solver, g)
     np.testing.assert_allclose(toward, plus[:, 0], rtol=0, atol=1e-14)
     np.testing.assert_allclose(away, toward, rtol=0, atol=1e-14)
@@ -77,19 +79,22 @@ def test_flux_example_and_viewer_without_precomputed_archives(tmp_path):
     from examples.channel.flux_viewer import write_viewer
     from examples.channel.fluxes import run
 
-    run(tmp_path, order=2, duration=0.05, interval=0.05)
+    run(tmp_path, nodes=4, cutoff=4.0, duration=0.05, interval=0.05)
     archive = tmp_path / "fields.npz"
     with np.load(archive) as data:
+        assert data["nodes"] == 4 and data["cutoff"] == 4.0
         np.testing.assert_array_equal(data["times"], [0, 0.05])
         np.testing.assert_allclose(data["fg_toward"], data["fg_away"], atol=1e-14)
-        solver = FreeMolecularTransport(build_channel_mesh(), maxwell_rule(2))
+        solver = FreeMolecularTransport(build_channel_mesh(), nodes=4, cutoff=4.0)
         full = solver.initial(right_density=1e-7)
         solver.advance(full, 0.05)
-        fields = moments(full, solver.rule)
+        fields = solver.fields(full)
         expected = fields.velocity * fields.density[:, None]
         np.testing.assert_allclose(
             data["forward"][-1] + data["backward"][-1], expected, atol=1e-14, rtol=0
         )
+    with np.load(tmp_path / "restart.npz") as saved:
+        assert saved["nodes"] == 4 and saved["cutoff"] == 4.0
     page = tmp_path / "flux.html"
     write_viewer(archive, page)
     html = page.read_text(encoding="utf-8")

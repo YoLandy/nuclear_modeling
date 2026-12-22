@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.grids.velocity import maxwell_rule
 from gas_relaxation.postprocessing.equilibrium import ERRORS, RIGHT_DENSITY, converged, measure
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 from gas_relaxation.solvers.filling import BALANCE_COLUMNS, restore, save_state, write_balance
@@ -60,7 +59,7 @@ def test_corner_at_membrane_and_mass_balance():
 
 
 def test_distribution_and_diagnostics_survive_restart(tmp_path):
-    solver = FreeMolecularTransport(build_channel_mesh(16), maxwell_rule(2))
+    solver = FreeMolecularTransport(build_channel_mesh(16), nodes=4)
     dt = 0.95 * solver.dt_limit
     first = SymmetricChannel(solver, dt, right_density=RIGHT_DENSITY)
     first.advance(3)
@@ -83,3 +82,21 @@ def test_distribution_and_diagnostics_survive_restart(tmp_path):
     first.advance(3)
     second.advance(3)
     np.testing.assert_array_equal(first.g, second.g)
+
+
+@pytest.mark.parametrize("grid", [{"nodes": 6, "cutoff": 5}, {"nodes": 4, "cutoff": 4}, {}])
+def test_restart_rejects_changed_or_legacy_momentum_grid(tmp_path, grid):
+    solver = FreeMolecularTransport(build_channel_mesh(16), nodes=4)
+    state = SymmetricChannel(solver, solver.dt_limit)
+    archive = tmp_path / "restart.npz"
+    np.savez(
+        archive,
+        g=state.g,
+        dt=state.dt,
+        right_density=state.right_density,
+        resolution=solver.mesh.resolution,
+        history=np.zeros((1, len(BALANCE_COLUMNS))),
+        **grid,
+    )
+    with pytest.raises(ValueError, match="grid parameters"):
+        restore(archive, state)

@@ -144,8 +144,8 @@ def possible_stagnation_cells(frame):
     return np.count_nonzero(valid & bracket.all(axis=0))
 
 
-def add_background(n, u, temperature, eps):
-    """Moments of (1-eps) f_vac + eps M, with M at rest at T=1.
+def add_background(n, u, temperature, eps, *, equilibrium_temperature=1.0):
+    """Mix in the resting bath using its temperature on the chosen grid.
 
     The inlet is unchanged because the coefficients sum to one. Transport,
     reflection and wall flux normalization in this particular problem are
@@ -161,4 +161,8 @@ def add_background(n, u, temperature, eps):
     a = (1 - eps) * n / density
     b = eps / density
     drift = np.sum(velocity**2, axis=-1) / 3
-    return density, a[..., None] * velocity, a * thermal + b + a * b * drift
+    return (
+        density,
+        a[..., None] * velocity,
+        a * thermal + b * equilibrium_temperature + a * b * drift,
+    )

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from numba import njit
 
-from gas_relaxation.postprocessing.streamlines import half_line, raster
+from gas_relaxation.postprocessing.streamlines import archive_grid, half_line, raster
 
 from .fluxes import OUTPUT
 
@@ -164,7 +164,7 @@ def write_viewer(source: Path, output: Path) -> None:
         raise ValueError("Choose an output path different from the input archive.")
     with np.load(source) as data:
         resolution = int(data["resolution"])
-        nodes = 2 * int(data["velocity_order"])
+        nodes, _ = archive_grid(data)
         series = list(frames(data))
     if not series:
         raise ValueError("No flux frames to display.")
