@@ -12,6 +12,8 @@ python -m examples.channel.streamlines runs/dilute/fields.npz
 
 В `runs/dilute/` сохраняются сетка `uniform.msh`, таблица баланса `balance.csv`, поля `fields.npz`, продольное сечение `fields.png` и [интерактивная модель](streamlines.md) `flow.html`. Для построения сетки достаточно Python. Для сохранённых полей можно менять набор кадров без повторного расчёта.
 
+Для каждого нового расчёта задайте отдельную папку через `--output`. Команды `run`, `fluxes` и `equilibrium` проверяют наличие `balance.csv`, `fields.npz` и `restart.npz` до начала расчёта. Если остался хотя бы один из этих файлов, запуск остановится без перезаписи. Команда `run` дополнительно проверяет `uniform.msh`. Продолжить расчёт можно через `equilibrium --resume` с контрольной точкой, созданной `equilibrium`.
+
 ## Как проследить один шаг
 
 1. [grids/channel.py](../src/gas_relaxation/grids/channel.py) задаёт объёмы, соседей и метки граней. [grids/momentum.py](../src/gas_relaxation/grids/momentum.py) строит равномерную сетку по импульсам для канала и однородной релаксации.
@@ -91,6 +93,8 @@ python -m examples.channel.equilibrium --output runs/long --resume --limit 600
 ```
 
 ## Проверки потоков
+
+Для сравнения `fluxes` с `run` укажите одинаковые сетки, начальную концентрацию справа и `--interval`. По умолчанию интервал вывода у `run` равен 0,05, у `fluxes` — 0,25. Он влияет на выбор шага по времени. Обе команды сохраняют фактический шаг `dt` в `fields.npz`.
 
 ```sh
 python -m examples.channel.balance --duration 10

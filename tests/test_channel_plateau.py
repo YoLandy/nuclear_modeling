@@ -3,6 +3,8 @@
 import numpy as np
 import pytest
 
+from examples.channel.fluxes import run as run_fluxes
+from examples.channel.run import run as run_fields
 from gas_relaxation.grids.channel import DOWNSTREAM, build_channel_mesh
 from gas_relaxation.postprocessing.equilibrium import plateau
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
@@ -58,6 +60,42 @@ def test_plateau_requires_nearness_and_small_change_over_whole_window():
     assert not plateau(np.linspace(0.9991, 0.9999, 11))
     assert not plateau([0.9998] * 5 + [0.9989] + [0.9998] * 5)
     assert plateau([0.3] + list(np.linspace(0.9997, 0.99985, 11)))
+
+
+def test_rejected_runs_leave_filling_checkpoint_resumable(tmp_path):
+    with pytest.raises(RuntimeError, match="before reaching"):
+        solve_filling(tmp_path, nodes=4, cutoff=3.0, limit=1)
+    saved = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    for run in (run_fluxes, run_fields):
+        with pytest.raises(FileExistsError, match="--output"):
+            run(tmp_path, nodes=4, cutoff=3.0, resolution=16, duration=0.05, interval=0.05)
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == saved
+
+    with pytest.raises(RuntimeError, match="before reaching"):
+        solve_filling(tmp_path, nodes=4, cutoff=3.0, limit=2, resume=True)
+    with np.load(tmp_path / "restart.npz") as data:
+        np.testing.assert_array_equal(data["history"][:, 0], [0, 1, 2])
+
+
+@pytest.mark.parametrize("name", ["balance.csv", "fields.npz", "restart.npz", "uniform.msh"])
+def test_partial_output_is_protected_before_any_write(tmp_path, name):
+    path = tmp_path / name
+    path.write_bytes(b"previous run")
+    with pytest.raises(FileExistsError, match=name):
+        run_fields(tmp_path, nodes=4, resolution=16, duration=0.05, interval=0.05)
+    if name != "uniform.msh":
+        with pytest.raises(FileExistsError, match=name):
+            run_fluxes(tmp_path, nodes=4, duration=0.05, interval=0.05)
+        with pytest.raises(FileExistsError, match=name):
+            solve_filling(tmp_path, nodes=4, limit=1)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == b"previous run"
+
+
+def test_flux_checkpoint_cannot_resume_a_filling_run(tmp_path):
+    run_fluxes(tmp_path, nodes=4, duration=0.05, interval=0.05)
+    with pytest.raises(ValueError, match="history"):
+        solve_filling(tmp_path, nodes=4, limit=1, resume=True)
 
 
 @pytest.mark.parametrize("stop, end", [(1, 2), (6, 7)])

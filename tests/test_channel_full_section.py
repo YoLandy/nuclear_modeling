@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from examples.channel.run import run
 from gas_relaxation.grids.channel import build_channel_mesh
 from gas_relaxation.postprocessing.sections import (
     possible_stagnation_cells,
@@ -48,6 +49,56 @@ def test_series_uses_exact_times_and_leaves_initial_gas_at_rest(tmp_path):
     np.testing.assert_array_equal(frames[:, 0, 16, 24], [0.0, 0.25, 0.5])
     with pytest.raises(ValueError, match="No saved frame"):
         read_series(tmp_path, 16, [0.24])
+
+
+def test_read_series_masks_initial_vacuum_from_channel_run(tmp_path):
+    run(tmp_path, nodes=4, resolution=16, interval=0.05, duration=0.05)
+    initial, later = read_series(tmp_path, 16, [0, 0.05])
+    x, y = np.meshgrid((np.arange(64) + 0.5) / 16 - 1.5, (np.arange(32) + 0.5) / 16 - 1)
+    filled = (x < 0) | ((x < 0.5) & (abs(y) < 0.5))
+    assert (initial[:, filled] == 0).all()
+    assert np.isnan(initial[:, ~filled]).all()
+    assert later[0, 16, 32] > 0  # First cell to the right of the initial front.
+    assert np.isnan(later[:, :, -1]).all()
+
+
+def test_mixed_section_requires_gas_in_both_layers(tmp_path):
+    centers = build_channel_mesh(32).centers
+    x, _, z = centers.T
+    velocity = np.ones((3, len(z), 3))
+    density = np.ones(velocity.shape[:2])
+    density[0] = 0
+    density[1, (x > 0.5) & (z == 1 / 64)] = 0
+    density[2, (x > 0.5) & (z == 3 / 64)] = 0
+    velocity[0] = np.nan
+    velocity[1, density[1] == 0] = np.nan
+    # Even if a writer used zero for vacuum, the density determines the mask.
+    velocity[2, density[2] == 0] = 0
+    np.savez(
+        tmp_path / "fields.npz",
+        centers=centers,
+        resolution=32,
+        times=[0, 1, 2],
+        density=density,
+        velocity=velocity,
+    )
+    fields = read_series(tmp_path, 32, [0, 1, 2])
+    assert np.isnan(fields[0]).all()
+    assert np.isnan(fields[1:, :, :, 64:]).all()
+    assert (fields[1:, :, 32, :64] == 1).all()
+
+    # Vacuum in one layer must not hide a bad value in the occupied layer.
+    velocity[1, (x > 0.5) & (z == 3 / 64), 0] = np.nan
+    with pytest.raises(ValueError, match="Missing velocity"):
+        section(centers, velocity, 32, density=density)
+
+
+@pytest.mark.parametrize("bad", [-1, np.nan, np.inf])
+def test_invalid_density_is_not_vacuum(bad):
+    centers = build_channel_mesh(16).centers
+    density = np.full((1, len(centers)), bad)
+    with pytest.raises(ValueError, match="concentration"):
+        section(centers, np.zeros((1, len(centers), 3)), 16, density=density)
 
 
 def test_backflow_alone_does_not_imply_stagnation():

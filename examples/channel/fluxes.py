@@ -8,7 +8,8 @@ import numpy as np
 
 from gas_relaxation.grids.channel import END_WALL, build_channel_mesh
 from gas_relaxation.postprocessing.fluxes import currents, fg_flux
-from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
+from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel, interval_count
+from gas_relaxation.solvers.filling import check_new_output
 
 OUTPUT = Path("runs/channel/fluxes")
 
@@ -23,17 +24,11 @@ def run(
     duration=10.0,
     interval=0.25,
 ):
-    if not (np.isfinite(duration) and np.isfinite(interval) and interval > 0):
-        raise ValueError("Expected a finite duration and positive output interval.")
-    count = round(duration / interval)
-    if count < 1 or not np.isclose(count * interval, duration, rtol=0, atol=1e-12):
-        raise ValueError("Duration must be a positive multiple of the output interval.")
+    count = interval_count(duration, interval)
+    check_new_output(output)
     mesh = build_channel_mesh(resolution)
     solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
-    # Preserve the same step as the main run for intervals divisible by 0.05.
-    dt = solver.time_step()
-    if not np.isclose(round(interval / dt) * dt, interval, rtol=1e-12, atol=0):
-        dt = solver.time_step(interval)
+    dt = solver.time_step(interval)
     steps = round(interval / dt)
     state = SymmetricChannel(solver, dt, right_density=right_density)
     owners = mesh.owner[mesh.tags == END_WALL]
@@ -46,7 +41,7 @@ def run(
     away = np.empty_like(toward)
     momentum_weights = solver.weights[:, None] * solver.grid.points
     output.mkdir(exist_ok=True, parents=True)
-    with (output / "balance.csv").open("w", newline="") as stream:
+    with (output / "balance.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(
             (

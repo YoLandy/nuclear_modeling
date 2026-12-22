@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,31 @@ from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChan
 @pytest.fixture(scope="module")
 def solver():
     return FreeMolecularTransport(build_channel_mesh(), nodes=4)
+
+
+def test_numpy_200_column_indices_count_each_face_once(monkeypatch):
+    unique = np.unique
+
+    def column_inverse(*args, **kwargs):
+        result = unique(*args, **kwargs)
+        if kwargs.get("axis") == 0 and kwargs.get("return_inverse"):
+            rows, inverse = result
+            return rows, inverse.reshape(-1, 1)
+        return result
+
+    # Use one unit cube so an accidental outer product stays small.
+    mesh = SimpleNamespace(
+        volumes=np.ones(1),
+        owner=np.zeros(6, dtype=int),
+        neighbor=np.full(6, -1),
+        tags=np.full(6, 6),
+        area_vectors=np.vstack((np.eye(3), -np.eye(3))),
+    )
+    monkeypatch.setattr(np, "unique", column_inverse)
+    channel = FreeMolecularTransport(mesh, nodes=4)
+    assert channel.kind.shape == (6,)
+    assert channel.shape.shape == (1,)
+    np.testing.assert_allclose(channel.loss_rate[0], np.abs(channel.grid.points).sum(axis=1))
 
 
 @pytest.mark.parametrize("nodes,cutoff", [(16, 5.0), (24, 5.0), (8, 3.0)])

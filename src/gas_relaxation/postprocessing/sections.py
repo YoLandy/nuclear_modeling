@@ -83,21 +83,37 @@ def longitudinal(data, *, threshold=0.0):
     return _reflect_y(values, j, i, r)
 
 
-def section(centers, velocity, resolution):
+def section(centers, velocity, resolution, *, density=None):
     """Velocity components (u_x, u_y) at z/W=1/32 for comparisons across meshes.
 
     On W/16 the plane passes through cell centres. On W/32 it lies midway
-    between the first two layers. Return an array with axes (time, component, y, x).
+    between the first two layers. Interpolation requires gas on both sides.
+    Without density all sampled cells are assumed filled. The returned axes
+    are (time, component, y, x), with NaN in solids and vacuum.
     """
+    if density is not None and density.shape != velocity.shape[:2]:
+        raise ValueError("Concentration and velocity must cover the same cells and times.")
+
+    def layer_velocity(ids):
+        u = velocity[:, ids]
+        if density is None:
+            filled = np.ones(u.shape[:2], dtype=bool)
+        else:
+            n = density[:, ids]
+            if not np.isfinite(n).all() or np.any(n < 0):
+                raise ValueError("Invalid concentration in the longitudinal section.")
+            filled = n > 0
+        if not np.isfinite(u[filled]).all():
+            raise ValueError("Missing velocity in a gas cell.")
+        return np.where(filled[..., None], u[..., :2], np.nan)
+
     ratio = resolution // 16
     lower, upper = (ratio - 1) // 2, ratio // 2
     ids, j, i = _layer(centers, resolution, lower)
-    values = velocity[:, ids, :2]
+    values = layer_velocity(ids)
     if lower != upper:
         other, _, _ = _layer(centers, resolution, upper)
-        values = 0.5 * (values + velocity[:, other, :2])
-    if not np.isfinite(values).all():
-        raise ValueError("Missing velocity in a gas cell.")
+        values = 0.5 * (values + layer_velocity(other))
     return _reflect_y(values.transpose(0, 2, 1), j, i, resolution)
 
 
@@ -107,11 +123,13 @@ def read_series(folder, resolution, times):
         if data["resolution"] != resolution:
             raise ValueError("The saved mesh resolution does not match the requested one.")
         index = time_indices(data["times"], times)
-        fields = section(data["centers"], data["velocity"][index], resolution)
+        density = data["density"][index] if "density" in data else None
+        fields = section(data["centers"], data["velocity"][index], resolution, density=density)
         # Remove floating-point noise only from an initially stationary field.
         for k in np.flatnonzero(data["times"][index] == 0):
-            if np.nanmax(np.abs(fields[k])) < 1e-12:
-                fields[k][np.isfinite(fields[k])] = 0.0
+            defined = np.isfinite(fields[k])
+            if np.max(np.abs(fields[k][defined]), initial=0.0) < 1e-12:
+                fields[k][defined] = 0.0
     return fields
 
 

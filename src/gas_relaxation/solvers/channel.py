@@ -74,14 +74,17 @@ class FreeMolecularTransport:
         oriented = areas / mesh.volumes[cell, None]
         # A handful of distinct A*n/V vectors and cell shapes suffice even for
         # a large mesh. Reuse their velocity coefficients in every time step.
-        unique, self.kind = np.unique(oriented, axis=0, return_inverse=True)
+        # NumPy 2.0.0 returns (N, 1) inverse indices for axis=0. Keep indexing pairwise.
+        unique, kind = np.unique(oriented, axis=0, return_inverse=True)
+        self.kind = kind.reshape(-1)
         self.axis = np.argmax(np.abs(unique), axis=1)
         symmetry = np.isin(self.tag, (PITCH_SYMMETRY, CENTER_SYMMETRY))
         if np.any(np.count_nonzero(oriented[symmetry], axis=1) != 1):
             raise ValueError("Symmetry planes must be axis aligned.")
         counts = np.zeros((len(mesh.volumes), len(unique)), dtype=np.int16)
         np.add.at(counts, (cell, self.kind), 1)
-        shapes, self.shape = np.unique(counts, axis=0, return_inverse=True)
+        shapes, shape = np.unique(counts, axis=0, return_inverse=True)
+        self.shape = shape.reshape(-1)
         normal_speed = unique @ self.grid.points.T
         self.in_rate = np.maximum(-normal_speed, 0.0)
         out_rate = np.maximum(normal_speed, 0.0)
@@ -278,6 +281,16 @@ class ChannelResult(NamedTuple):
     balance: list[ChannelBalance]
 
 
+def interval_count(duration: float, interval: float) -> int:
+    """Validate the sampling schedule and return the number of output intervals."""
+    if not (np.isfinite(interval) and interval > 0 and np.isfinite(duration)):
+        raise ValueError("A finite duration and positive output interval are required.")
+    count = round(duration / interval)
+    if count < 1 or not np.isclose(count * interval, duration, atol=1e-12, rtol=0):
+        raise ValueError("Duration must be a positive multiple of the output interval.")
+    return count
+
+
 def solve_channel(
     solver: FreeMolecularTransport,
     *,
@@ -287,12 +300,7 @@ def solve_channel(
     on_sample: Callable[[ChannelBalance], None] | None = None,
 ) -> ChannelResult:
     """Advance the full quarter domain and collect fields without performing file I/O."""
-    if not (np.isfinite(interval) and interval > 0 and np.isfinite(duration)):
-        raise ValueError("A finite duration and positive output interval are required.")
-    count = round(duration / interval)
-    if count < 1 or not np.isclose(count * interval, duration, atol=1e-12, rtol=0):
-        raise ValueError("Duration must be a positive multiple of the output interval.")
-
+    count = interval_count(duration, interval)
     mesh = solver.mesh
     g = solver.initial(right_density)
     times = np.arange(count + 1) * interval

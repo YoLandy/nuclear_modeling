@@ -184,7 +184,19 @@ def test_vacuum_does_not_contaminate_occupied_half_of_split_prism():
     np.testing.assert_allclose(grid[40, 0, 0], velocity[0])
     frame = snapshot(centers, volumes, density, velocity, 16, 0.0)
     assert frame["peak"] == np.linalg.norm(velocity[0])
+    assert frame["minimum"] == 1.0
+    assert frame["corner"] is None
     assert frame["mean"] == 0.5
+
+
+def test_empty_right_reservoir_keeps_global_speed():
+    centers = np.array([[-0.25, 0.5, 0.5], [1.03, 0.97, 0.97]])
+    velocity = np.array([[0.25, 0, 0], [np.nan, np.nan, np.nan]])
+    frame = snapshot(centers, np.ones(2), np.array([1.0, 0.0]), velocity, 16, 0.0)
+    assert frame["peak"] == 0.25
+    assert frame["mean"] == frame["corner_n"] == 0.0
+    assert frame["corner"] is frame["minimum"] is frame["fraction"] is None
+    assert frame["cloud"] == []
 
 
 def _archive(tmp_path, name, times, resolution=16, *, grid=None):
@@ -212,6 +224,17 @@ def _viewer_data(path):
     return json.JSONDecoder().raw_decode(
         html.split("const series", 1)[1].split("=", 1)[1].lstrip()
     )[0]
+
+
+def test_viewer_distinguishes_vacuum_from_stationary_gas(tmp_path):
+    from examples.channel.streamlines import main
+
+    main([_archive(tmp_path, "stationary.npz", [0.0, 1.0])])
+    vacuum, gas = _viewer_data(tmp_path / "flow.html")["16"]["frames"]
+    for key in ("corner", "minimum", "peak", "fraction"):
+        assert vacuum[key] is None
+        assert gas[key] == 0.0
+    assert vacuum["lines"] == []
 
 
 def test_viewer_supports_one_frame_and_independent_grid_timelines(tmp_path):

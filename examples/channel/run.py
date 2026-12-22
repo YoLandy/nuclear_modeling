@@ -8,7 +8,13 @@ from time import perf_counter
 import numpy as np
 
 from gas_relaxation.grids.channel import build_channel_mesh
-from gas_relaxation.solvers.channel import ChannelBalance, FreeMolecularTransport, solve_channel
+from gas_relaxation.solvers.channel import (
+    ChannelBalance,
+    FreeMolecularTransport,
+    interval_count,
+    solve_channel,
+)
+from gas_relaxation.solvers.filling import check_new_output
 
 OUTPUT = Path("runs/channel")
 
@@ -24,6 +30,8 @@ def run(
 ):
     if right_density != 0 and output.resolve() == OUTPUT.resolve():
         raise ValueError("Choose a separate --output directory for a nonzero right density.")
+    interval_count(duration, interval)
+    check_new_output(output, "uniform.msh")
     start = perf_counter()
     mesh = build_channel_mesh(resolution)
     solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
@@ -47,7 +55,7 @@ def run(
     )
 
     output.mkdir(exist_ok=True, parents=True)
-    with (output / "balance.csv").open("w", newline="") as stream:
+    with (output / "balance.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(ChannelBalance._fields)
         writer.writerows(result.balance)
@@ -61,6 +69,7 @@ def run(
         resolution=resolution,
         nodes=nodes,
         cutoff=cutoff,
+        dt=result.balance[1].dt,
         right_density=right_density,
         density=result.fields.density,
         velocity=result.fields.velocity,

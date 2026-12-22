@@ -75,6 +75,35 @@ def test_vacuum_has_no_half_range_lines():
     assert not len(trace(field, 0.5, 0.4, False))
 
 
+def test_fluxes_and_fields_use_the_same_output_interval_for_stepping(tmp_path):
+    from examples.channel.fluxes import run as run_fluxes
+    from examples.channel.run import run as run_fields
+
+    # At this CFL a single 0.25 interval takes 84 steps, five 0.05 intervals take 85.
+    params = {
+        "nodes": 4,
+        "cutoff": 5.0,
+        "resolution": 16,
+        "right_density": 1e-7,
+        "duration": 0.25,
+        "interval": 0.25,
+    }
+    run_fields(tmp_path / "fields", **params)
+    run_fluxes(tmp_path / "fluxes", **params)
+    with (
+        np.load(tmp_path / "fields/fields.npz") as fields,
+        np.load(tmp_path / "fluxes/fields.npz") as fluxes,
+    ):
+        np.testing.assert_array_equal(fields["times"], fluxes["times"])
+        np.testing.assert_allclose(
+            fluxes["forward"] + fluxes["backward"],
+            fields["density"][..., None] * fields["velocity"],
+            rtol=0,
+            atol=1e-13,
+        )
+        assert fields["dt"] == fluxes["dt"] == 0.25 / 84
+
+
 def test_flux_example_and_viewer_without_precomputed_archives(tmp_path):
     from examples.channel.flux_viewer import write_viewer
     from examples.channel.fluxes import run

@@ -257,9 +257,15 @@ def paths(grid):
 def snapshot(centers, volumes, n, velocity, r, t):
     """Return streamlines, reverse-flow samples and volume-weighted statistics."""
     velocity = _cell_velocity(n, velocity)
+    # Vacuum contributes to reservoir volume, but has no velocity.
+    occupied = n > 0
     right = centers[:, 0] > 1
-    backwards = right & (velocity[:, 0] < -1e-12)
-    fraction = volumes[backwards].sum() / volumes[right].sum()
+    gas_right = occupied & right
+    backwards = gas_right & (velocity[:, 0] < -1e-12)
+    minimum = fraction = None
+    if gas_right.any():
+        minimum = float(velocity[gas_right, 0].min())
+        fraction = round(float(volumes[backwards].sum() / volumes[right].sum()), 8)
     speed = np.linalg.norm(velocity, axis=1)
     corner = np.argmin(np.sum((centers - [1.0, 1.0, 1.0]) ** 2, axis=1))
 
@@ -268,18 +274,18 @@ def snapshot(centers, volumes, n, velocity, r, t):
     probability = min(1.0, 0.3 * (32 / r) ** 3) * volumes / volumes.max()
     shown = backwards & (rng.random(len(centers)) < probability)
     cloud = np.column_stack((np.round(centers[shown], 5), speed[shown]))
-    peak = float(speed.max())
+    peak = float(speed[occupied].max()) if occupied.any() else None
     lines = []
-    if peak > SPEED_FLOOR:
+    if peak is not None and peak > SPEED_FLOOR:
         lines = paths(_project(centers, volumes * n, velocity, r))
     return {
         "t": float(t),
-        "minimum": float(velocity[right, 0].min()),
+        "minimum": minimum,
         "mean": float(np.average(n[right], weights=volumes[right])),
         "peak": peak,
-        "corner": float(velocity[corner, 0]),
+        "corner": float(velocity[corner, 0]) if occupied[corner] else None,
         "corner_n": float(n[corner]),
-        "fraction": round(float(fraction), 8),
+        "fraction": fraction,
         "cloud": cloud.tolist(),
         "lines": lines,
     }

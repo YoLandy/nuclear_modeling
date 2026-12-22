@@ -25,6 +25,17 @@ BALANCE_COLUMNS = (
 )
 
 
+def check_new_output(output: Path, *extra_files: str) -> None:
+    """Keep incompatible channel archives separate, even after an interrupted run."""
+    for name in ("restart.npz", "fields.npz", "balance.csv", *extra_files):
+        path = output / name
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(
+                f"{path} already exists. Choose a different --output directory. "
+                "Use equilibrium --resume to continue a saved filling run."
+            )
+
+
 def write_balance(path: Path, rows: list[dict]) -> None:
     """Replace the full balance table atomically, including any restored prefix."""
     tmp = path.with_suffix(".tmp")
@@ -63,6 +74,8 @@ def _check_grid(data, state: SymmetricChannel) -> None:
 def restore(path: Path, state: SymmetricChannel) -> list[dict]:
     """Load a compatible distribution and return its full diagnostic history."""
     with np.load(path) as data:
+        if "history" not in data:
+            raise ValueError("Cannot resume a filling run without checkpoint history.")
         _check_grid(data, state)
         if (
             data["dt"] != state.dt
@@ -151,11 +164,10 @@ def solve_filling(
     """
     if limit < 1 or not 0 <= right_density <= 1:
         raise ValueError("Expected a positive time limit and right density in [0, 1].")
-    output.mkdir(exist_ok=True, parents=True)
+    if not resume:
+        check_new_output(output)
     checkpoint = output / "restart.npz"
     archive = output / "fields.npz"
-    if checkpoint.exists() and not resume:
-        raise FileExistsError("Use --resume or choose another output directory.")
 
     mesh = build_channel_mesh(resolution)
     solver = FreeMolecularTransport(mesh, nodes, cutoff=cutoff)
@@ -171,6 +183,10 @@ def solve_filling(
             raise ValueError("The time limit must exceed the checkpoint time.")
         samples = _previous_samples(archive, rows[-1]["t"], state)
         net = rows[-1]["net_in_AH"]
+    else:
+        output.mkdir(exist_ok=True, parents=True)
+        # All three commands claim balance.csv exclusively before writing any results.
+        (output / "balance.csv").touch(exist_ok=False)
 
     print(f"W/{resolution} steps/unit={steps} CFL={state.dt * solver.max_rate:.6f}")
     for t in range(len(rows), limit + 1):

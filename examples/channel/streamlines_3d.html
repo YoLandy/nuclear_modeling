@@ -211,6 +211,7 @@
     const fmt = (v, d) => v.toFixed(d).replace(".", ",").replace("-", "−");
     const timeText = (t) => String(t).replace(".", ",");
     function numberText(x) {
+      if (x === null) return "нет газа";
       if (Math.abs(x) < 1e-12) return "0";
       if (Math.abs(x) >= 0.001) return fmt(x, 6);
       const [m, e] = x.toExponential(2).split("e");
@@ -356,7 +357,9 @@
       text(
         1235,
         91,
-        "uₓ &lt; 0 в " + fmt(100 * f.fraction, 2) + " % объёма правого резервуара",
+        f.fraction === null
+          ? "В правом резервуаре нет газа"
+          : "uₓ &lt; 0 в " + fmt(100 * f.fraction, 2) + " % объёма правого резервуара",
         21,
         muted,
         400,
