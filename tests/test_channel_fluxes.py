@@ -3,9 +3,11 @@
 import numpy as np
 
 from examples.channel.flux_viewer import interpolate, trace
-from gas_relaxation.channel.fluxes import currents, fg_flux
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule, moments
+from gas_relaxation.diagnostics import channel_moments as moments
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.postprocessing.fluxes import currents, fg_flux
+from gas_relaxation.solvers.channel import FreeMolecularTransport
 
 
 def test_stationary_maxwellian_has_two_opposed_nonzero_currents():

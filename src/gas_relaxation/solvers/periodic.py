@@ -5,11 +5,13 @@ from math import ceil, isfinite
 from typing import Literal
 
 import numpy as np
-from numba import njit
 from numpy.typing import ArrayLike
 
-from .diagnostics import moments
-from .model import Distribution, Floats, MomentumGrid, Species
+from ..diagnostics import moments
+from ..grids.momentum import Floats, MomentumGrid
+from ..model import Distribution, Species
+from ..transport.tvd import advance_tvd
+from ..transport.upwind import advance_upwind
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,68 +31,6 @@ class PeriodicTransportResult:
     momentum_grid: MomentumGrid
     final_distribution: Floats
     snapshots: tuple[TransportSnapshot, ...]
-
-
-@njit(cache=True)
-def _advance_periodic(values, scratch, courant, steps):
-    """First-order upwind. Return the current and spare arrays after alternating buffers."""
-    nx, n_momenta = values.shape
-    from_left = np.maximum(courant, 0.0)
-    from_right = np.maximum(-courant, 0.0)
-    retained = 1.0 - np.abs(courant)
-
-    for _ in range(steps):
-        for i in range(nx):
-            left = nx - 1 if i == 0 else i - 1
-            right = 0 if i == nx - 1 else i + 1
-            for p in range(n_momenta):
-                scratch[i, p] = (
-                    retained[p] * values[i, p]
-                    + from_left[p] * values[left, p]
-                    + from_right[p] * values[right, p]
-                )
-        values, scratch = scratch, values
-
-    return values, scratch
-
-
-@njit(cache=True, inline="always")
-def _minmod(left_difference, right_difference):
-    if left_difference > 0 and right_difference > 0:
-        return min(left_difference, right_difference)
-    if left_difference < 0 and right_difference < 0:
-        return max(left_difference, right_difference)
-    return 0.0
-
-
-@njit(cache=True)
-def _advance_tvd(values, scratch, courant, steps):
-    """Advance with minmod-limited slopes and a shared flux at each face."""
-    nx, n_momenta = values.shape
-    flux = np.empty_like(values)
-    half_remaining = 0.5 * (1.0 - np.abs(courant))
-
-    for _ in range(steps):
-        for i in range(nx):
-            left = nx - 1 if i == 0 else i - 1
-            right = 0 if i == nx - 1 else i + 1
-            for p in range(n_momenta):
-                centre = values[i, p]
-                slope = _minmod(centre - values[left, p], values[right, p] - centre)
-                correction = half_remaining[p] * slope
-                # Each velocity uses the face downstream of its donor cell.
-                if courant[p] >= 0:
-                    flux[i, p] = courant[p] * (centre + correction)
-                else:
-                    flux[left, p] = courant[p] * (centre - correction)
-
-        for i in range(nx):
-            left = nx - 1 if i == 0 else i - 1
-            for p in range(n_momenta):
-                scratch[i, p] = values[i, p] - (flux[i, p] - flux[left, p])
-        values, scratch = scratch, values
-
-    return values, scratch
 
 
 def solve_periodic_transport(
@@ -128,9 +68,9 @@ def solve_periodic_transport(
     if not 0 < cfl <= 1:
         raise ValueError("cfl must be in (0, 1].")
     if scheme == "upwind":
-        advance = _advance_periodic
+        advance = advance_upwind
     elif scheme == "tvd":
-        advance = _advance_tvd
+        advance = advance_tvd
     else:
         raise ValueError("scheme must be 'upwind' or 'tvd'.")
 

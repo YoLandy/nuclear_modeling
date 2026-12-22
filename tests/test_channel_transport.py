@@ -1,9 +1,11 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.symmetric import SymmetricChannel
-from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule, moments
+from gas_relaxation import solve_channel
+from gas_relaxation.diagnostics import channel_moments
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +28,7 @@ def test_half_space_quadrature_and_mirrored_nodes():
 
 
 def test_initial_thermal_state_and_vacuum(solver):
-    state = moments(solver.initial(), solver.rule)
+    state = channel_moments(solver.initial(), solver.rule)
     filled = solver.mesh.centers[:, 0] < 0.5
     np.testing.assert_allclose(state.density, filled)
     np.testing.assert_allclose(state.velocity[filled], 0.0, atol=1e-14)
@@ -36,7 +38,7 @@ def test_initial_thermal_state_and_vacuum(solver):
 
 
 def test_rarefied_right_half_has_unit_temperature_and_no_drift(solver):
-    state = moments(solver.initial(right_density=1e-7), solver.rule)
+    state = channel_moments(solver.initial(right_density=1e-7), solver.rule)
     expected = np.where(solver.mesh.centers[:, 0] < 0.5, 1.0, 1e-7)
     np.testing.assert_allclose(state.density, expected, rtol=1e-13, atol=0)
     np.testing.assert_allclose(state.velocity, 0.0, atol=1e-14)
@@ -182,3 +184,34 @@ def test_first_step_across_partition(solver):
     expected = dt * mesh.resolution * np.maximum(solver.rule.points[:, 0], 0)
     np.testing.assert_allclose(g[first_empty], np.broadcast_to(expected, g[first_empty].shape))
     assert not g[mesh.centers[:, 0] > 0.5 + 1 / mesh.resolution].any()
+
+
+def test_channel_result_tracks_every_saved_time(solver):
+    records = []
+    result = solve_channel(
+        solver, duration=0.1, interval=0.05, right_density=1e-7, on_sample=records.append
+    )
+    assert records == result.balance
+    np.testing.assert_array_equal(result.times, [0.0, 0.05, 0.1])
+    g = solver.initial(1e-7)
+    steps = 0
+    for i, sample in enumerate(records):
+        if i:
+            count, _ = solver.advance(g, 0.05)
+            steps += count
+        assert sample.t == result.times[i]
+        assert sample.steps == steps
+        assert abs(sample.residual) < 1e-12
+        expected = channel_moments(g, solver.rule)
+        for key in ("density", "velocity", "temperature"):
+            np.testing.assert_array_equal(getattr(result.fields, key)[i], getattr(expected, key))
+
+
+def test_invalid_sampling_leaves_previous_output_intact(tmp_path):
+    from examples.channel.run import run
+
+    path = tmp_path / "balance.csv"
+    path.write_text("previous run")
+    with pytest.raises(ValueError, match="multiple"):
+        run(tmp_path, order=2, resolution=16, interval=0.05, duration=0.075)
+    assert path.read_text() == "previous run"

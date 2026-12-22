@@ -10,11 +10,12 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from numba import njit
 
-from .collisions import sample_collisions, sampleable_nodes
-from .integral import _prepare_cross, apply_transfers, collision_rates
-from .model import Distribution, Floats, GridSpec, Species
-from .self_collisions import _prepare_self, _self_rates, apply_self_transfers, cutoff_mask
-from .spatial_transport import _advance_tvd
+from ..collisions import sample_collisions, sampleable_nodes
+from ..collisions.cross import apply_transfers, collision_rates, prepare_cross
+from ..collisions.self import apply_self_transfers, cutoff_mask, prepare_self, self_rates
+from ..grids.momentum import Floats, GridSpec
+from ..model import Distribution, Species
+from ..transport.tvd import advance_tvd
 
 # Each transport substep lasts dt / 2.
 HALF_STEP_CFL = 0.7
@@ -78,7 +79,7 @@ class ShockResult:
     checkpoint: ShockCheckpoint
 
 
-def _shock_reservoirs(mach):
+def shock_reservoirs(mach):
     """Ideal monatomic mixture with Rankine–Hugoniot jumps for a stationary shock."""
     gamma = 5 / 3
     mass_a, mass_b = 0.5, 1.0
@@ -131,9 +132,9 @@ def _sample_pairs(upstream, allowed, proposals, inside, samples, rng):
             probabilities_b=pb,
         )
         if first == second:
-            projected = _prepare_self(a, batch, inside_cutoff=inside[first])
+            projected = prepare_self(a, batch, inside_cutoff=inside[first])
         else:
-            projected = _prepare_cross(a, b, batch)
+            projected = prepare_cross(a, b, batch)
         ia, ib = projected[:2]
         speeds = projected[-1] / (qa[ia] * qb[ib])
         pairs.append((*projected[:-1], speeds))
@@ -143,11 +144,11 @@ def _sample_pairs(upstream, allowed, proposals, inside, samples, rng):
 @njit(cache=True)
 def _relax_cell(a, b, aa, bb, ab, scale_a, scale_b):
     ia, ib, nodes, weights, speeds = aa
-    amounts = _self_rates(a, ia, ib, nodes, weights, speeds) * scale_a
+    amounts = self_rates(a, ia, ib, nodes, weights, speeds) * scale_a
     apply_self_transfers(a, ia, ib, nodes, weights, amounts)
 
     ia, ib, nodes, weights, speeds = bb
-    amounts = _self_rates(b, ia, ib, nodes, weights, speeds) * scale_b
+    amounts = self_rates(b, ia, ib, nodes, weights, speeds) * scale_b
     apply_self_transfers(b, ia, ib, nodes, weights, amounts)
 
     ia, ib, nodes_a, nodes_b, weights_a, weights_b, speeds = ab
@@ -163,8 +164,9 @@ def _relax_interior(a, b, aa, bb, ab, scale_a, scale_b):
         _relax_cell(a[index], b[index], aa, bb, ab, scale_a, scale_b)
 
 
-def _transport(values, scratch, courant):
-    advanced, old = _advance_tvd(values, scratch, courant, 1)
+def advance_shock_transport(values, scratch, courant):
+    """Advance one species with fixed reservoir distributions on both sides."""
+    advanced, old = advance_tvd(values, scratch, courant, 1)
     # Both ghost layers stay fixed. They prescribe inflow and enter the minmod
     # slope of the adjacent cell for outgoing velocities as well.
     advanced[:2], advanced[-2:] = old[:2], old[-2:]
@@ -174,7 +176,7 @@ def _transport(values, scratch, courant):
 def _transport_half_step(values, scratch, courant):
     """One TVD step writes both new species distributions into the scratch arrays."""
     for current, buffer, nu in zip(values, scratch, courant, strict=True):
-        _transport(current, buffer, nu)
+        advance_shock_transport(current, buffer, nu)
     return scratch, values
 
 
@@ -231,7 +233,7 @@ def solve_shock_wave(
 
     dx = 2 * half_length / cells
     x = (np.arange(cells) + 0.5) * dx - half_length
-    upstream, downstream = _shock_reservoirs(mach)
+    upstream, downstream = shock_reservoirs(mach)
     velocities = tuple(state.grid.points[:, 0] / state.species.mass for state in upstream)
     max_speed = max(np.max(np.abs(vx)) for vx in velocities)
     max_dt = 2 * HALF_STEP_CFL / (max_speed / dx)

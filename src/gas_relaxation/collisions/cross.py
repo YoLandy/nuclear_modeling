@@ -3,12 +3,15 @@
 import numpy as np
 from numba import njit
 
-from .collisions import CollisionBatch
-from .model import Distribution
+from ..model import Distribution, Floats
 from .projection import project
+from .sampling import CollisionBatch, Indices
 
 
-def _prepare_cross(a: Distribution, b: Distribution, batch: CollisionBatch):
+def prepare_cross(
+    a: Distribution, b: Distribution, batch: CollisionBatch
+) -> tuple[Indices, Indices, Indices, Indices, Floats, Floats, Floats]:
+    """Project pairs once for cells with the same two momentum grids and masses."""
     projection_a = project(a.grid, batch.outgoing_a)
     projection_b = project(b.grid, batch.outgoing_b)
     valid = projection_a.valid & projection_b.valid
@@ -22,7 +25,7 @@ def _prepare_cross(a: Distribution, b: Distribution, batch: CollisionBatch):
 
 
 def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
-    pairs = _prepare_cross(a, b, batch)
+    pairs = prepare_cross(a, b, batch)
     ia, ib, nodes_a, nodes_b, weights_a, weights_b, _ = pairs
     rates = collision_rates(a.values, b.values, *pairs)
     transfers = rates * scale
@@ -30,8 +33,16 @@ def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: floa
         raise FloatingPointError("Collision integral produced a non-finite transfer.")
 
     return apply_transfers(
-        a.values, b.values, ia, ib, nodes_a, nodes_b, weights_a, weights_b,
-        transfers / a.grid.cell_volume, transfers / b.grid.cell_volume,
+        a.values,
+        b.values,
+        ia,
+        ib,
+        nodes_a,
+        nodes_b,
+        weights_a,
+        weights_b,
+        transfers / a.grid.cell_volume,
+        transfers / b.grid.cell_volume,
     )
 
 
@@ -91,9 +102,8 @@ def apply_transfers(fa, fb, ia, ib, nodes_a, nodes_b, weights_a, weights_b, amou
         amount_a, amount_b = amounts_a[i], amounts_b[i]
         if amount_a == 0 and amount_b == 0:
             continue
-        if (
-            _can_apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a)
-            and _can_apply(fb, ib[i], nodes_b[i], weights_b[i], amount_b)
+        if _can_apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a) and _can_apply(
+            fb, ib[i], nodes_b[i], weights_b[i], amount_b
         ):
             _apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a)
             _apply(fb, ib[i], nodes_b[i], weights_b[i], amount_b)

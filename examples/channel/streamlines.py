@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.channel.streamlines import long_fields, snapshot
+from gas_relaxation.postprocessing.streamlines import long_fields, snapshot
 
 TEMPLATE = Path(__file__).with_name("streamlines_3d.html")
 

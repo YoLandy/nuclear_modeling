@@ -1,6 +1,6 @@
 import numpy as np
 
-from gas_relaxation.channel.balance import sample, setup
+from gas_relaxation.postprocessing.balance import sample, setup
 
 
 def test_corner_equilibrium_has_two_equal_currents_on_each_face():

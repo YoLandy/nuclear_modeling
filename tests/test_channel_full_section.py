@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.sections import (
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.postprocessing.sections import (
     possible_stagnation_cells,
     read_series,
     section,

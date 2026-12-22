@@ -14,7 +14,11 @@ GRID = GridSpec((24, 24, 24), cutoff=6.84)
 CONFIG = SimulationConfig(
     species_a=Species(1, 0.5, 2.0, 0, GRID),
     species_b=Species(2, 0.5, 0.9, 0, GRID),
-    steps=6000, samples=20_000, dt=1e-3, record_every=20, seed=0,
+    steps=6000,
+    samples=20_000,
+    dt=1e-3,
+    record_every=20,
+    seed=0,
     include_self_collisions=True,
 )
 
@@ -35,8 +39,16 @@ def draw_surface(ax, gas, moments, grid, z, zmax, color):
     bulk = sum(p * p for p in moments.momentum) / (2 * gas.mass * moments.concentration)
     temperature = 2 * (moments.energy - bulk) / (3 * moments.concentration)
     ax.clear()
-    ax.plot_surface(points[:, :, 0, 0], points[:, :, 0, 1], z, color=color,
-                    edgecolor=(1, 1, 1, 0.24), linewidth=0.3, rstride=1, cstride=1)
+    ax.plot_surface(
+        points[:, :, 0, 0],
+        points[:, :, 0, 1],
+        z,
+        color=color,
+        edgecolor=(1, 1, 1, 0.24),
+        linewidth=0.3,
+        rstride=1,
+        cstride=1,
+    )
     ax.set(xlim=(-5.4, 5.4), ylim=(-5.4, 5.4), zlim=(0, zmax), xlabel=r"$p_x$", ylabel=r"$p_y$")
     ax.set_zlabel(r"$f(p_x,p_y,0)$", labelpad=5)
     ax.set_title(f"Масса {gas.mass:g}, T = {temperature:.3f}", fontsize=11, pad=0)
@@ -54,11 +66,21 @@ def animate(config: SimulationConfig, output: Path) -> None:
 
     result = simulate(config, capture_distributions=True)
     last = len(result.history) - 1
-    indices = sorted({i for i in (*range(0, 81, 2), *range(85, 151, 5), *range(160, last, 14), last)
-                      if i <= last})
+    indices = sorted(
+        {
+            i
+            for i in (*range(0, 81, 2), *range(85, 151, 5), *range(160, last, 14), last)
+            if i <= last
+        }
+    )
     grids = result.a.grid, result.b.grid
-    surfaces = [(central_slice(grids[0], result.distribution_history[i].a),
-                 central_slice(grids[1], result.distribution_history[i].b)) for i in indices]
+    surfaces = [
+        (
+            central_slice(grids[0], result.distribution_history[i].a),
+            central_slice(grids[1], result.distribution_history[i].b),
+        )
+        for i in indices
+    ]
     zmax = 1.04 * max(surface.max() for pair in surfaces for surface in pair)
 
     fig = plt.figure(figsize=(9, 4.5), dpi=105)
@@ -84,8 +106,15 @@ def animate(config: SimulationConfig, output: Path) -> None:
     duration[0], duration[-1] = 550, 1050
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as file:
-        frames[0].save(file, format="GIF", save_all=True, append_images=frames[1:],
-                       duration=duration, loop=0, optimize=True)
+        frames[0].save(
+            file,
+            format="GIF",
+            save_all=True,
+            append_images=frames[1:],
+            duration=duration,
+            loop=0,
+            optimize=True,
+        )
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.shock_wave import ShockCheckpoint, _shock_reservoirs, solve_shock_wave
+from gas_relaxation.solvers.shock_wave import ShockCheckpoint, shock_reservoirs, solve_shock_wave
 
 
 def main():
@@ -47,7 +47,7 @@ def plot_history(x, history, mach, output):
 
     initial, final = history[0], history[-1]
     left, right = (
-        sum(state.species.concentration for state in side) for side in _shock_reservoirs(mach)
+        sum(state.species.concentration for state in side) for side in shock_reservoirs(mach)
     )
     levels = left + (right - left) * np.array([0.1, 0.5, 0.9])
     late_time = final.time - 0.15 * (final.time - initial.time)

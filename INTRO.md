@@ -6,12 +6,31 @@
 
 | Задача | Где посмотреть | Что проверяется |
 |---|---|---|
-| Однородная смесь | [simulation.py](src/gas_relaxation/simulation.py) | Сохранение числа частиц каждого газа, суммарного импульса и энергии |
+| Однородная смесь | [homogeneous.py](src/gas_relaxation/solvers/homogeneous.py) | Сохранение числа частиц каждого газа, суммарного импульса и энергии |
 | Прямоугольный импульс | [pulse.py](examples/transport/pulse.py) | Ошибки upwind и TVD minmod относительно точного решения |
 | Разлёт и релаксация в 1D | [splitting.py](examples/transport/splitting.py), [shock.py](examples/transport/shock.py) | Баланс на отдельных этапах, эволюция плоской ударной волны |
-| Восьмиугольный канал | [run.py](examples/channel/run.py), [transport.py](src/gas_relaxation/channel/transport.py) | Свободный перенос, отражение на границах, приток через открытый торец |
-| Заполнение правого резервуара | [equilibrium.py](examples/channel/equilibrium.py), [balance.py](examples/channel/balance.py) | Выход на плато, потоки через грани угловых ячеек |
+| Восьмиугольный канал | [run.py](examples/channel/run.py), [channel.py](src/gas_relaxation/solvers/channel.py) | Свободный перенос, отражение на границах, приток через открытый торец |
+| Заполнение правого резервуара | [filling.py](src/gas_relaxation/solvers/filling.py), [balance.py](examples/channel/balance.py) | Выход на плато, потоки через грани угловых ячеек |
 
 Численные методы находятся в `src/gas_relaxation/`. В `examples/` собраны запуски и построение рисунков. Тесты находятся в `tests/`. Для начала выполните [короткий пример](README.md#быстрый-запуск).
 
 Канал использует сетку по скоростям и нормированное распределение `g = f/M`. В однородной задаче и одномерных примерах используется сетка по импульсам. Переносить массивы напрямую из одного формата в другой нельзя.
+
+## Однородная релаксация смеси
+
+В каждой компоненте газа частицы распределены по импульсам. Столкновения перераспределяют их между узлами сетки. Число частиц каждой компоненты сохраняется. Импульс и энергию при обмене между газами нужно проверять в сумме.
+
+После [установки](README.md#быстрый-запуск) можно выполнить короткий расчёт.
+
+```python
+from gas_relaxation import SimulationConfig, simulate
+
+config = SimulationConfig(steps=10, samples=6000, seed=7, include_self_collisions=True)
+result = simulate(config)
+initial, final = result.history[0], result.history[-1]
+print(final.total_energy - initial.total_energy)
+```
+
+- Параметры эксперимента задаются в `SimulationConfig`. По умолчанию учитываются столкновения A–B. При `include_self_collisions=True` в каждом шаге последовательно выполняются A–A, B–B и A–B.
+- `result.a` и `result.b` содержат итоговые распределения. В `result.history` хранятся моменты и число принятых обновлений.
+- [Цикл расчёта](src/gas_relaxation/solvers/homogeneous.py) связывает [сетку](src/gas_relaxation/grids/), [операторы столкновений](src/gas_relaxation/collisions/) и [диагностику](src/gas_relaxation/diagnostics.py). Численные циклы компилирует Numba, поэтому первый запуск обычно дольше последующих.

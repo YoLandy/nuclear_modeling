@@ -9,11 +9,12 @@ import matplotlib
 import numpy as np
 
 from gas_relaxation.collisions import sample_collisions, sampleable_nodes
+from gas_relaxation.collisions.self import advance_self, cutoff_mask
 from gas_relaxation.diagnostics import moments
-from gas_relaxation.model import Distribution, GridSpec, SimulationConfig, Species
-from gas_relaxation.self_collisions import advance_self, cutoff_mask
-from gas_relaxation.simulation import _combined_scale
-from gas_relaxation.spatial_transport import _advance_tvd
+from gas_relaxation.grids.momentum import GridSpec
+from gas_relaxation.model import Distribution, SimulationConfig, Species
+from gas_relaxation.solvers.homogeneous import combined_scale
+from gas_relaxation.transport.tvd import advance_tvd
 
 
 def local_invariants(species, grid, values):
@@ -151,14 +152,14 @@ def main():
                 )
             )
         steps = min(frame_stride, transport_steps - completed)
-        transported, scratch = _advance_tvd(transported, scratch, courant, steps)
+        transported, scratch = advance_tvd(transported, scratch, courant, steps)
 
     collision_steps = 26
     config = SimulationConfig(samples=args.samples, dt=dt / collision_steps, seed=3)
     rng = np.random.default_rng(config.seed)
     allowed = sampleable_nodes(right)
     inside = cutoff_mask(grid)
-    scale = _combined_scale(right, right, config)
+    scale = combined_scale(right, right, config)
     relaxed = transported.copy()
     collision_frames = []
     for index, row in enumerate(relaxed):

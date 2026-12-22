@@ -1,8 +1,17 @@
-"""Numerical experiments on gas relaxation and periodic free transport."""
+"""Numerical experiments on kinetic gas transport and relaxation."""
 
-from .model import GridSpec, SimulationConfig, Species
-from .simulation import SimulationResult, simulate
-from .spatial_transport import PeriodicTransportResult, solve_periodic_transport
+import sys
+
+from .collisions import cross as integral
+from .collisions import projection
+from .collisions import self as self_collisions
+from .grids.momentum import GridSpec
+from .model import SimulationConfig, Species
+from .postprocessing import plotting
+from .solvers import homogeneous as simulation
+from .solvers.channel import solve_channel
+from .solvers.homogeneous import SimulationResult, simulate
+from .solvers.periodic import PeriodicTransportResult, solve_periodic_transport
 
 __all__ = [
     "GridSpec",
@@ -11,5 +20,13 @@ __all__ = [
     "SimulationResult",
     "Species",
     "simulate",
+    "solve_channel",
     "solve_periodic_transport",
 ]
+
+# Keep existing notebooks and scripts working after the module moves.
+sys.modules[__name__ + ".integral"] = integral
+sys.modules[__name__ + ".projection"] = projection
+sys.modules[__name__ + ".self_collisions"] = self_collisions
+sys.modules[__name__ + ".simulation"] = simulation
+sys.modules[__name__ + ".plotting"] = plotting

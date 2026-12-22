@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .mesh import END_WALL, INTERIOR, MEMBRANE, PITCH_SYMMETRY, build_channel_mesh
-from .symmetric import SymmetricChannel
-from .transport import FreeMolecularTransport, maxwell_rule
+from ..grids.channel import END_WALL, INTERIOR, MEMBRANE, PITCH_SYMMETRY, build_channel_mesh
+from ..grids.velocity import maxwell_rule
+from ..solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 NAMES = ("DE", "FG")
 FACES = ("-x", "+x", "-y", "+y", "-z", "+z")

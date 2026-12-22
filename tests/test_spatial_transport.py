@@ -6,13 +6,14 @@ import pytest
 
 from gas_relaxation import GridSpec, Species, solve_periodic_transport
 from gas_relaxation.model import Distribution
-from gas_relaxation.spatial_transport import _advance_periodic, _advance_tvd
+from gas_relaxation.transport.tvd import advance_tvd
+from gas_relaxation.transport.upwind import advance_upwind
 
 GAS = Species(1.5, 1.0, 0.9, 0.65, GridSpec((16, 6, 6), 6.0))
 LENGTH = 2 * pi
 
 
-@pytest.mark.parametrize("advance", [_advance_periodic, _advance_tvd], ids=["upwind", "tvd"])
+@pytest.mark.parametrize("advance", [advance_upwind, advance_tvd], ids=["upwind", "tvd"])
 def test_cfl_one_moves_each_velocity_in_its_own_direction(advance):
     values = np.arange(12, dtype=np.float64).reshape(6, 2)
     expected = np.column_stack((np.roll(values[:, 0], 1), np.roll(values[:, 1], -1)))
@@ -86,7 +87,7 @@ def test_tvd_sharp_profile_stays_bounded_and_variation_does_not_grow():
     variation = np.abs(values - np.roll(values, 1, axis=0)).sum(axis=0)
 
     for _ in range(50):
-        values, scratch = _advance_tvd(values, scratch, np.array([0.75, -0.55]), 1)
+        values, scratch = advance_tvd(values, scratch, np.array([0.75, -0.55]), 1)
         next_variation = np.abs(values - np.roll(values, 1, axis=0)).sum(axis=0)
         assert np.all(next_variation <= variation + 1e-13)
         assert np.all(values.min(axis=0) >= 0)

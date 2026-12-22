@@ -12,6 +12,29 @@ python -m examples.channel.streamlines runs/dilute/fields.npz
 
 В `runs/dilute/` сохраняются сетка `uniform.msh`, таблица баланса `balance.csv`, поля `fields.npz`, продольное сечение `fields.png` и [интерактивная модель](streamlines.md) `flow.html`. Для построения сетки достаточно Python. Для сохранённых полей можно менять набор кадров без повторного расчёта.
 
+## Как проследить один шаг
+
+1. [grids/channel.py](../src/gas_relaxation/grids/channel.py) задаёт объёмы, соседей и метки граней. [grids/velocity.py](../src/gas_relaxation/grids/velocity.py) строит узлы и веса квадратуры.
+2. [solvers/channel.py](../src/gas_relaxation/solvers/channel.py) создаёт начальное распределение, выбирает шаг по CFL и вызывает `advance`.
+3. [transport/finite_volume.py](../src/gas_relaxation/transport/finite_volume.py) собирает потоки на гранях. Обработка входа, стенок и плоскостей симметрии находится в [transport/boundaries.py](../src/gas_relaxation/transport/boundaries.py).
+4. [diagnostics.py](../src/gas_relaxation/diagnostics.py) вычисляет поля по обновлённому распределению.
+
+Короткий расчёт без файлов можно выполнить в Python.
+
+```python
+from gas_relaxation import solve_channel
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.solvers.channel import FreeMolecularTransport
+
+solver = FreeMolecularTransport(build_channel_mesh(16), maxwell_rule(2))
+result = solve_channel(solver, duration=0.5, right_density=1e-7)
+print(result.fields.temperature.shape)
+print(result.balance[-1].n_right_mean)
+```
+
+Здесь для быстрой проверки взято 4³ узла по скорости. В основном расчёте выше их 16³.
+
 ## Постановка
 
 Длины измеряются в единицах ширины канала $W$. Ось $x$ идёт из левого резервуара в правый. Канал занимает $0 < x/W < 1$, длина каждого резервуара равна $1{,}5W$. Расчёт ведётся в четверти области при $y,z \geq 0$. В ней сечение канала ограничено прямыми $y=W/2$, $z=W/2$ и $y+z=11W/16$. Наклонная стенка проходит по граням треугольных призм.
@@ -28,7 +51,7 @@ python -m examples.channel.streamlines runs/dilute/fields.npz
 
 ## Численная схема
 
-В [transport.py](../src/gas_relaxation/channel/transport.py) используется явный метод конечных объёмов первого порядка. Для каждой дискретной скорости хранится $g=f/M$, где $M$ — максвеллиан при единичных концентрации и температуре и нулевой средней скорости. Вес $M$ включён в квадратуру. На внутренней грани берётся значение из ячейки, откуда движутся частицы с данной скоростью.
+В [finite_volume.py](../src/gas_relaxation/transport/finite_volume.py) используется явный метод конечных объёмов первого порядка. Для каждой дискретной скорости хранится $g=f/M$, где $M$ — максвеллиан при единичных концентрации и температуре и нулевой средней скорости. Вес $M$ включён в квадратуру. На внутренней грани берётся значение из ячейки, откуда движутся частицы с данной скоростью.
 
 $$
 g_{ik}^{n+1}=g_{ik}^n-\frac{\Delta t}{V_i}
@@ -70,4 +93,4 @@ python -m examples.channel.flux_viewer
 
 - В `runs/channel/balance/balance.npz` сохраняются входящие и исходящие потоки через шесть граней двух угловых ячеек у DE и FG. Их разность с учётом площадей, объёма и шага времени сверяется с изменением концентрации за один шаг.
 - В `runs/channel/fluxes/` сохраняются две части потока для положительных и отрицательных $v_x$. Их сумма равна $n\mathbf u$. В `flux_3d.html` их можно посмотреть по отдельности и вместе.
-- Независимую оценку средней концентрации справа при начальном вакууме даёт [метод Монте-Карло](../src/gas_relaxation/channel/reference.py). Функция `reference` возвращает счётчики траекторий для отдельных серий. Пример нормировки и проверка по аналитической оценке приведены в [тестах](../tests/test_channel_reference.py).
+- Независимую оценку средней концентрации справа при начальном вакууме даёт [метод Монте-Карло](../src/gas_relaxation/solvers/reference.py). Функция `reference` возвращает счётчики траекторий для отдельных серий. Пример нормировки и проверка по аналитической оценке приведены в [тестах](../tests/test_channel_reference.py).

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from numba import njit
 
-from gas_relaxation.channel.reference import (
+from gas_relaxation.solvers.reference import (
     AREA,
     LENGTH,
     _bounce,

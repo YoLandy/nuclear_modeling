@@ -1,6 +1,6 @@
 import numpy as np
 
-from gas_relaxation.channel.streamlines import (
+from gas_relaxation.postprocessing.streamlines import (
     clear_segment,
     evaluate,
     half_line,
@@ -154,7 +154,7 @@ def test_line_speed_uses_all_components_before_normalization():
 
 
 def test_turn_keeps_transverse_speed_when_axial_flow_reverses(monkeypatch):
-    from gas_relaxation.channel import streamlines as streams
+    from gas_relaxation.postprocessing import streamlines as streams
 
     monkeypatch.setattr(streams, "SEEDS", ((1.8, 0.695, 0.61),))
     grid = np.zeros((64, 16, 16, 3))

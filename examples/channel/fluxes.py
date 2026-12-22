@@ -6,10 +6,10 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.channel.fluxes import currents, fg_flux
-from gas_relaxation.channel.mesh import END_WALL, build_channel_mesh
-from gas_relaxation.channel.symmetric import SymmetricChannel
-from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule
+from gas_relaxation.grids.channel import END_WALL, build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.postprocessing.fluxes import currents, fg_flux
+from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 OUTPUT = Path("runs/channel/fluxes")
 

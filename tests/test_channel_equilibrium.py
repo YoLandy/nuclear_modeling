@@ -3,11 +3,11 @@
 import numpy as np
 import pytest
 
-from examples.channel.equilibrium import KEYS, restore, save_state, table
-from gas_relaxation.channel.equilibrium import ERRORS, RIGHT_DENSITY, converged, measure
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.symmetric import SymmetricChannel
-from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.postprocessing.equilibrium import ERRORS, RIGHT_DENSITY, converged, measure
+from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
+from gas_relaxation.solvers.filling import BALANCE_COLUMNS, restore, save_state, write_balance
 
 
 def history():
@@ -65,7 +65,7 @@ def test_distribution_and_diagnostics_survive_restart(tmp_path):
     first = SymmetricChannel(solver, dt, right_density=RIGHT_DENSITY)
     first.advance(3)
     saved = tmp_path / "restart.npz"
-    rows = [dict.fromkeys(KEYS, 0)]
+    rows = [dict.fromkeys(BALANCE_COLUMNS, 0)]
     rows[0]["n_right"] = RIGHT_DENSITY
     rows[0]["net_in_AH"] = 0.001
     save_state(saved, first, rows)
@@ -76,8 +76,8 @@ def test_distribution_and_diagnostics_survive_restart(tmp_path):
         restore(saved, SymmetricChannel(solver, dt))
     recovered = restore(saved, second)
     assert rows == recovered and recovered[-1]["net_in_AH"] == 0.001
-    table(tmp_path / "fine.csv", recovered)
-    assert (tmp_path / "fine.csv").read_text().splitlines()[0] == ",".join(KEYS)
+    write_balance(tmp_path / "fine.csv", recovered)
+    assert (tmp_path / "fine.csv").read_text().splitlines()[0] == ",".join(BALANCE_COLUMNS)
     np.testing.assert_array_equal(first.g, second.g)
     np.testing.assert_array_equal(first.g, second.scratch)
     first.advance(3)

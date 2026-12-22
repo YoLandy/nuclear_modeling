@@ -1,13 +1,17 @@
 import numpy as np
 
-from gas_relaxation.shock_wave import ShockCheckpoint, _transport, solve_shock_wave
+from gas_relaxation.solvers.shock_wave import (
+    ShockCheckpoint,
+    advance_shock_transport,
+    solve_shock_wave,
+)
 
 
 def test_shock_transport_uses_fixed_inflow_at_each_boundary():
     values = np.full((8, 2), 0.5)
     values[:2] = (2.0, 4.0)
     values[-2:] = (1.0, 3.0)
-    advanced, _ = _transport(values, np.empty_like(values), np.array([0.4, -0.4]))
+    advanced, _ = advance_shock_transport(values, np.empty_like(values), np.array([0.4, -0.4]))
     np.testing.assert_array_equal(advanced[:2], values[:2])
     np.testing.assert_array_equal(advanced[-2:], values[-2:])
     np.testing.assert_allclose(advanced[2:-2], [(1.1, 0.5), (0.5, 0.5), (0.5, 0.5), (0.5, 1.5)])

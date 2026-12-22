@@ -8,7 +8,7 @@ import numpy as np
 from matplotlib import colors, patheffects
 from matplotlib.ticker import FuncFormatter
 
-from gas_relaxation.channel.sections import longitudinal, time_indices
+from gas_relaxation.postprocessing.sections import longitudinal, time_indices
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

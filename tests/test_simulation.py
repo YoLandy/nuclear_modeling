@@ -25,8 +25,12 @@ def test_run_conserves_moments_and_records_the_final_step():
     initial = result.history[0]
     momentum = np.add(initial.a.momentum, initial.b.momentum)
     for row in result.history:
-        np.testing.assert_allclose([row.a.concentration, row.b.concentration], [1 / 3, 2 / 3], atol=5e-13, rtol=0)
-        np.testing.assert_allclose(np.add(row.a.momentum, row.b.momentum), momentum, atol=5e-13, rtol=0)
+        np.testing.assert_allclose(
+            [row.a.concentration, row.b.concentration], [1 / 3, 2 / 3], atol=5e-13, rtol=0
+        )
+        np.testing.assert_allclose(
+            np.add(row.a.momentum, row.b.momentum), momentum, atol=5e-13, rtol=0
+        )
         assert row.total_energy == pytest.approx(initial.total_energy, abs=5e-13, rel=0)
     assert result.history[-1].total_h < initial.total_h
     for state in (result.a, result.b):
@@ -40,7 +44,9 @@ def test_seed_reproduces_run_on_unequal_rectangular_grids():
     first, second = simulate(config), simulate(config)
     assert first.history == second.history
     assert first.history[-1].total_updates > 0
-    assert first.history[0].total_energy == pytest.approx(first.history[-1].total_energy, abs=5e-13, rel=0)
+    assert first.history[0].total_energy == pytest.approx(
+        first.history[-1].total_energy, abs=5e-13, rel=0
+    )
     np.testing.assert_array_equal(first.a.values, second.a.values)
     np.testing.assert_array_equal(first.b.values, second.b.values)
 
@@ -55,3 +61,22 @@ def test_distribution_history_retains_independent_states_at_recorded_steps():
     assert all(not np.shares_memory(frame.b, result.b.values) for frame in frames)
     np.testing.assert_array_equal(frames[-1].a, result.a.values)
     np.testing.assert_array_equal(frames[-1].b, result.b.values)
+
+
+def test_pre_refactor_imports_resolve_to_the_same_implementations():
+    from gas_relaxation.integral import advance as old_cross
+    from gas_relaxation.plotting import plot_history as old_plot
+    from gas_relaxation.projection import project as old_project
+    from gas_relaxation.self_collisions import advance_self as old_self
+    from gas_relaxation.simulation import simulate as old_simulate
+
+    from gas_relaxation.collisions.cross import advance as advance_cross
+    from gas_relaxation.collisions.projection import project
+    from gas_relaxation.collisions.self import advance_self
+    from gas_relaxation.postprocessing.plotting import plot_history
+
+    assert old_cross is advance_cross
+    assert old_self is advance_self
+    assert old_project is project
+    assert old_plot is plot_history
+    assert old_simulate is simulate

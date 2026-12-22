@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.channel.mesh import GROUPS, build_channel_mesh
+from gas_relaxation.grids.channel import GROUPS, build_channel_mesh
 
 
 @pytest.fixture(scope="module")

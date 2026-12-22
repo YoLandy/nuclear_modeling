@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.channel.balance import FACES, NAMES, sample, setup
-from gas_relaxation.channel.mesh import INTERIOR
+from gas_relaxation.grids.channel import INTERIOR
+from gas_relaxation.postprocessing.balance import FACES, NAMES, sample, setup
 
 OUTPUT = Path("runs/channel/balance")
 

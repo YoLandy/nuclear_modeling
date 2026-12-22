@@ -3,9 +3,10 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.sections import add_background, diagonal_velocity, longitudinal
-from gas_relaxation.channel.transport import maxwell_rule, moments
+from gas_relaxation.diagnostics import channel_moments as moments
+from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.postprocessing.sections import add_background, diagonal_velocity, longitudinal
 
 
 @pytest.mark.parametrize("eps", [1e-7, 0.25, 1.0])

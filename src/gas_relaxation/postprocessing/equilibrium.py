@@ -4,7 +4,7 @@ import itertools
 
 import numpy as np
 
-from .mesh import CHANNEL, DOWNSTREAM, UPSTREAM, ChannelMesh
+from ..grids.channel import CHANNEL, DOWNSTREAM, UPSTREAM, ChannelMesh
 
 RIGHT_DENSITY = 1e-7
 WINDOW = 10

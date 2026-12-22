@@ -3,10 +3,12 @@
 import numpy as np
 import pytest
 
-from gas_relaxation.channel.equilibrium import plateau
-from gas_relaxation.channel.mesh import build_channel_mesh
-from gas_relaxation.channel.symmetric import SymmetricChannel
-from gas_relaxation.channel.transport import FreeMolecularTransport, maxwell_rule, moments
+from gas_relaxation.diagnostics import channel_moments
+from gas_relaxation.grids.channel import DOWNSTREAM, build_channel_mesh
+from gas_relaxation.grids.velocity import maxwell_rule
+from gas_relaxation.postprocessing.equilibrium import plateau
+from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
+from gas_relaxation.solvers.filling import solve_filling
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +36,7 @@ def test_total_deficit_bounds_future_right_deficit(solver):
     dt = 0.9 * solver.dt_limit
     reduced = SymmetricChannel(solver, dt)
     weights = solver.mesh.volumes
-    right = solver.mesh.zones == 13
+    right = solver.mesh.zones == DOWNSTREAM
     deficit = float(weights[solver.mesh.centers[:, 0] > 0.5].sum())
     for _ in range(10):
         added = reduced.advance(35)
@@ -62,16 +64,17 @@ def test_plateau_requires_nearness_and_small_change_over_whole_window():
 
 @pytest.mark.parametrize("stop, end", [(1, 2), (6, 7)])
 def test_resumed_run_matches_uninterrupted(tmp_path, stop, end):
-    from examples.channel.equilibrium import run
-
     split = tmp_path / "split"
     full = tmp_path / "full"
     for output, limit, resume in [(split, stop, False), (split, end, True), (full, end, False)]:
         with pytest.raises(RuntimeError, match="before reaching"):
-            run(output, order=2, limit=limit, resume=resume)
+            solve_filling(output, order=2, limit=limit, resume=resume)
     with np.load(split / "fields.npz") as a, np.load(full / "fields.npz") as b:
         for field in ("times", "density", "temperature", "velocity"):
             np.testing.assert_array_equal(a[field], b[field])
+    with np.load(split / "restart.npz") as a, np.load(full / "restart.npz") as b:
+        np.testing.assert_array_equal(a["g"], b["g"])
+        np.testing.assert_allclose(a["history"], b["history"], atol=1e-14, rtol=0)
     a, b = [
         np.loadtxt(folder / "balance.csv", delimiter=",", skiprows=1) for folder in (split, full)
     ]
@@ -83,6 +86,6 @@ def test_reduced_fields_match_full_moments(solver, right_density):
     state = SymmetricChannel(solver, solver.time_step(), right_density=right_density)
     state.advance(20)
     reduced = state.fields()
-    full = moments(state.expand(), solver.rule)
+    full = channel_moments(state.expand(), solver.rule)
     for key in ("density", "temperature", "velocity"):
         np.testing.assert_allclose(getattr(reduced, key), getattr(full, key), atol=2e-13, rtol=0)

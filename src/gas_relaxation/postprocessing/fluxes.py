@@ -2,8 +2,9 @@
 
 import numpy as np
 
-from .mesh import END_WALL
-from .transport import FreeMolecularTransport, VelocityRule
+from ..grids.channel import END_WALL
+from ..grids.velocity import VelocityRule
+from ..solvers.channel import FreeMolecularTransport
 
 
 def currents(g, rule: VelocityRule):

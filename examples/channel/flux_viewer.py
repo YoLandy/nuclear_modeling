@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from numba import njit
 
-from gas_relaxation.channel.streamlines import half_line, raster
+from gas_relaxation.postprocessing.streamlines import half_line, raster
 
 from .fluxes import OUTPUT
 
