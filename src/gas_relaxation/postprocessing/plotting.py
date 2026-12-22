@@ -9,7 +9,9 @@ def plot_history(history: Sequence[Snapshot]):
     import matplotlib.pyplot as plt
 
     time = [row.time for row in history]
-    fig, (energy, total_energy, total_h) = plt.subplots(1, 3, figsize=(11, 3.5), layout="constrained")
+    fig, (energy, total_energy, total_h) = plt.subplots(
+        1, 3, figsize=(11, 3.5), layout="constrained"
+    )
     energy.plot(time, [row.a.energy for row in history], label="A")
     energy.plot(time, [row.b.energy for row in history], label="B")
     energy.legend()

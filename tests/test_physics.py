@@ -11,7 +11,13 @@ from gas_relaxation.diagnostics import Moments
 GAS_A = Species(1, 0.4, 2, -0.6, GridSpec((18, 20, 22), 5.8))
 GAS_B = Species(2, 0.6, 0.9, 0.55, GridSpec((24, 20, 22), 7.2))
 RELAXATION = SimulationConfig(
-    GAS_A, GAS_B, steps=200, samples=6000, dt=0.025, record_every=1, seed=5,
+    GAS_A,
+    GAS_B,
+    steps=200,
+    samples=6000,
+    dt=0.025,
+    record_every=1,
+    seed=5,
     include_self_collisions=True,
 )
 
@@ -31,7 +37,10 @@ def test_common_maxwellian_is_stationary(include_self_collisions):
         RELAXATION,
         species_a=replace(GAS_A, temperature=1.15, drift_x=0.36),
         species_b=replace(GAS_B, temperature=1.15, drift_x=0.36),
-        steps=25, samples=8000, dt=0.005, seed=5,
+        steps=25,
+        samples=8000,
+        dt=0.005,
+        seed=5,
         include_self_collisions=include_self_collisions,
     )
     result = simulate(config, capture_distributions=True)
@@ -61,7 +70,9 @@ def test_relaxation_approaches_equilibrium_from_conserved_moments():
         assert row.a.concentration == pytest.approx(initial.a.concentration, abs=5e-13, rel=0)
         assert row.b.concentration == pytest.approx(initial.b.concentration, abs=5e-13, rel=0)
         assert row.total_energy == pytest.approx(initial.total_energy, abs=5e-13, rel=0)
-        np.testing.assert_allclose(np.add(row.a.momentum, row.b.momentum), momentum, rtol=0, atol=5e-13)
+        np.testing.assert_allclose(
+            np.add(row.a.momentum, row.b.momentum), momentum, rtol=0, atol=5e-13
+        )
         for values in (frame.a, frame.b):
             assert np.isfinite(values).all()
             assert values.min() >= 0
@@ -90,10 +101,14 @@ def test_temperature_history_is_stable_under_numerical_refinement():
     ):
         refined = simulate(refined_config)
         np.testing.assert_allclose(
-            [row.time for row in refined.history], [row.time for row in reference.history],
-            rtol=0, atol=1e-14,
+            [row.time for row in refined.history],
+            [row.time for row in reference.history],
+            rtol=0,
+            atol=1e-14,
         )
         np.testing.assert_allclose(
             [(temperature(GAS_A, row.a), temperature(GAS_B, row.b)) for row in refined.history],
-            reference_temperature, rtol=0, atol=0.015,
+            reference_temperature,
+            rtol=0,
+            atol=0.015,
         )

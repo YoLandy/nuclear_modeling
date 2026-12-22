@@ -25,8 +25,12 @@ def test_run_conserves_moments_and_records_the_final_step():
     initial = result.history[0]
     momentum = np.add(initial.a.momentum, initial.b.momentum)
     for row in result.history:
-        np.testing.assert_allclose([row.a.concentration, row.b.concentration], [1 / 3, 2 / 3], atol=5e-13, rtol=0)
-        np.testing.assert_allclose(np.add(row.a.momentum, row.b.momentum), momentum, atol=5e-13, rtol=0)
+        np.testing.assert_allclose(
+            [row.a.concentration, row.b.concentration], [1 / 3, 2 / 3], atol=5e-13, rtol=0
+        )
+        np.testing.assert_allclose(
+            np.add(row.a.momentum, row.b.momentum), momentum, atol=5e-13, rtol=0
+        )
         assert row.total_energy == pytest.approx(initial.total_energy, abs=5e-13, rel=0)
     assert result.history[-1].total_h < initial.total_h
     for state in (result.a, result.b):
@@ -40,7 +44,9 @@ def test_seed_reproduces_run_on_unequal_rectangular_grids():
     first, second = simulate(config), simulate(config)
     assert first.history == second.history
     assert first.history[-1].total_updates > 0
-    assert first.history[0].total_energy == pytest.approx(first.history[-1].total_energy, abs=5e-13, rel=0)
+    assert first.history[0].total_energy == pytest.approx(
+        first.history[-1].total_energy, abs=5e-13, rel=0
+    )
     np.testing.assert_array_equal(first.a.values, second.a.values)
     np.testing.assert_array_equal(first.b.values, second.b.values)
 

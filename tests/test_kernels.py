@@ -34,7 +34,9 @@ def test_projection_preserves_moments_with_different_axis_spacings():
     nodes = grid.points[projection.nodes]
     np.testing.assert_allclose(weights.sum(axis=1), 1.0, atol=1e-14)
     np.testing.assert_allclose((nodes * weights[..., None]).sum(axis=1), points, atol=1e-14)
-    np.testing.assert_allclose(((nodes**2).sum(axis=2) * weights).sum(axis=1), (points**2).sum(axis=1), atol=1e-13)
+    np.testing.assert_allclose(
+        ((nodes**2).sum(axis=2) * weights).sum(axis=1), (points**2).sum(axis=1), atol=1e-13
+    )
 
 
 def test_projection_keeps_exact_centre_and_rejects_edge_stencil():
@@ -54,14 +56,22 @@ def test_scatter_checks_net_change_when_incoming_node_is_in_stencil():
     a = np.array([0.08, 1, 1, 1, 1, 1])
     b = np.ones(6)
     start = a.sum(), b.sum()
-    assert apply_transfers(a, b, np.array([0]), np.array([5]), stencil, stencil,
-                           weights, weights, amount, amount) == 1
+    assert (
+        apply_transfers(
+            a, b, np.array([0]), np.array([5]), stencil, stencil, weights, weights, amount, amount
+        )
+        == 1
+    )
     np.testing.assert_allclose((a.sum(), b.sum()), start, atol=1e-14)
     np.testing.assert_allclose(a[0], 0.03, atol=1e-14)
 
     a[4] = 0.205
     before_a, before_b = a.copy(), b.copy()
-    assert apply_transfers(a, b, np.array([4]), np.array([5]), stencil, stencil,
-                           weights, weights, amount, amount) == 0
+    assert (
+        apply_transfers(
+            a, b, np.array([4]), np.array([5]), stencil, stencil, weights, weights, amount, amount
+        )
+        == 0
+    )
     np.testing.assert_array_equal(a, before_a)
     np.testing.assert_array_equal(b, before_b)

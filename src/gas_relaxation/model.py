@@ -19,7 +19,9 @@ class Species:
     symmetric_peaks: bool = False
 
     def __post_init__(self) -> None:
-        if not all(isfinite(v) for v in (self.mass, self.concentration, self.temperature, self.drift_x)):
+        if not all(
+            isfinite(v) for v in (self.mass, self.concentration, self.temperature, self.drift_x)
+        ):
             raise ValueError("Species parameters must be finite.")
         if self.mass <= 0 or self.temperature <= 0 or self.concentration < 0:
             raise ValueError("Mass and temperature must be positive and concentration nonnegative.")
@@ -42,7 +44,8 @@ class SimulationConfig:
 
     def __post_init__(self) -> None:
         for name, value, minimum in (
-            ("steps", self.steps, 0), ("samples", self.samples, 1),
+            ("steps", self.steps, 0),
+            ("samples", self.samples, 1),
             ("record_every", self.record_every, 1),
         ):
             if not isinstance(value, Integral) or value < minimum:

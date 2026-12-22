@@ -55,19 +55,24 @@ def combined_scale(a: Distribution, b: Distribution, config: SimulationConfig) -
     sphere_fraction = pi / 6
     n_a = sphere_fraction * len(a.grid.points)
     n_b = sphere_fraction * len(b.grid.points)
-    return pi * n_a * n_b * a.grid.cell_volume * b.grid.cell_volume * config.dt / (2 * config.samples)
+    return (
+        pi * n_a * n_b * a.grid.cell_volume * b.grid.cell_volume * config.dt / (2 * config.samples)
+    )
 
 
 _DEFAULT_CONFIG = SimulationConfig()
 
 
-def simulate(config: SimulationConfig = _DEFAULT_CONFIG, *,
-             capture_distributions: bool = False) -> SimulationResult:
+def simulate(
+    config: SimulationConfig = _DEFAULT_CONFIG, *, capture_distributions: bool = False
+) -> SimulationResult:
     """Evolve both gases, optionally retaining distributions at recorded steps."""
     a = Distribution.maxwellian(config.species_a)
     b = Distribution.maxwellian(config.species_b)
     history = [Snapshot(0, 0.0, moments(a), moments(b), 0)]
-    frames = [DistributionSnapshot(0, a.values.copy(), b.values.copy())] if capture_distributions else []
+    frames = (
+        [DistributionSnapshot(0, a.values.copy(), b.values.copy())] if capture_distributions else []
+    )
     if config.steps == 0:
         return SimulationResult(a, b, history, frames)
 
@@ -82,8 +87,12 @@ def simulate(config: SimulationConfig = _DEFAULT_CONFIG, *,
         reference = sample_collisions(a, b, allowed_a, allowed_b, config.samples, rng)
         count = len(reference.incoming_a)
         if count == 0:
-            raise RuntimeError("The reference sample contains no valid collisions. Increase samples.")
-        scale_ab = pi * config.dt * a.grid.cell_volume * b.grid.cell_volume * count**2 / len(a.grid.points)
+            raise RuntimeError(
+                "The reference sample contains no valid collisions. Increase samples."
+            )
+        scale_ab = (
+            pi * config.dt * a.grid.cell_volume * b.grid.cell_volume * count**2 / len(a.grid.points)
+        )
 
     updates_aa, updates_bb, updates_ab = 0, 0, 0
     for step in range(1, config.steps + 1):
@@ -96,8 +105,17 @@ def simulate(config: SimulationConfig = _DEFAULT_CONFIG, *,
         updates_ab += advance_cross(a, b, batch, scale_ab)
         if step % config.record_every == 0 or step == config.steps:
             total_updates = updates_aa + updates_bb + updates_ab
-            history.append(Snapshot(step, step * config.dt, moments(a), moments(b),
-                                    total_updates, updates_aa, updates_bb))
+            history.append(
+                Snapshot(
+                    step,
+                    step * config.dt,
+                    moments(a),
+                    moments(b),
+                    total_updates,
+                    updates_aa,
+                    updates_bb,
+                )
+            )
             if capture_distributions:
                 frames.append(DistributionSnapshot(step, a.values.copy(), b.values.copy()))
 
