@@ -3,9 +3,9 @@
 import numpy as np
 from numba import njit
 
-from .collisions import CollisionBatch
-from .model import Distribution
+from ..model import Distribution
 from .projection import project
+from .sampling import CollisionBatch
 
 
 def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
@@ -19,15 +19,31 @@ def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: floa
     velocities = a.grid.points[ia] / a.species.mass - b.grid.points[ib] / b.species.mass
     relative_speeds = np.linalg.norm(velocities, axis=1)
     rates = collision_rates(
-        a.values, b.values, ia, ib, nodes_a, nodes_b, weights_a, weights_b, relative_speeds,
+        a.values,
+        b.values,
+        ia,
+        ib,
+        nodes_a,
+        nodes_b,
+        weights_a,
+        weights_b,
+        relative_speeds,
     )
     transfers = rates * scale
     if not np.isfinite(transfers).all():
         raise FloatingPointError("Collision integral produced a non-finite transfer.")
 
     return apply_transfers(
-        a.values, b.values, ia, ib, nodes_a, nodes_b, weights_a, weights_b,
-        transfers / a.grid.cell_volume, transfers / b.grid.cell_volume,
+        a.values,
+        b.values,
+        ia,
+        ib,
+        nodes_a,
+        nodes_b,
+        weights_a,
+        weights_b,
+        transfers / a.grid.cell_volume,
+        transfers / b.grid.cell_volume,
     )
 
 
@@ -87,9 +103,8 @@ def apply_transfers(fa, fb, ia, ib, nodes_a, nodes_b, weights_a, weights_b, amou
         amount_a, amount_b = amounts_a[i], amounts_b[i]
         if amount_a == 0 and amount_b == 0:
             continue
-        if (
-            _can_apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a)
-            and _can_apply(fb, ib[i], nodes_b[i], weights_b[i], amount_b)
+        if _can_apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a) and _can_apply(
+            fb, ib[i], nodes_b[i], weights_b[i], amount_b
         ):
             _apply(fa, ia[i], nodes_a[i], weights_a[i], amount_a)
             _apply(fb, ib[i], nodes_b[i], weights_b[i], amount_b)

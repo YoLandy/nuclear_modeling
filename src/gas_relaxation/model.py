@@ -1,25 +1,12 @@
 """Parameters and values for the homogeneous gas problem."""
 
 from dataclasses import dataclass
-from math import isfinite, prod
+from math import isfinite
 from numbers import Integral
 
 import numpy as np
-from numpy.typing import NDArray
 
-Floats = NDArray[np.float64]
-
-
-@dataclass(frozen=True, slots=True)
-class GridSpec:
-    shape: tuple[int, int, int]
-    cutoff: float
-
-    def __post_init__(self) -> None:
-        if len(self.shape) != 3 or any(not isinstance(n, Integral) or n < 3 for n in self.shape):
-            raise ValueError("Each momentum axis needs at least three nodes for the stencil.")
-        if not isfinite(self.cutoff) or self.cutoff <= 0:
-            raise ValueError("Momentum cutoff must be positive and finite.")
+from .grids.momentum import Floats, GridSpec, MomentumGrid
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +19,9 @@ class Species:
     symmetric_peaks: bool = False
 
     def __post_init__(self) -> None:
-        if not all(isfinite(v) for v in (self.mass, self.concentration, self.temperature, self.drift_x)):
+        if not all(
+            isfinite(v) for v in (self.mass, self.concentration, self.temperature, self.drift_x)
+        ):
             raise ValueError("Species parameters must be finite.")
         if self.mass <= 0 or self.temperature <= 0 or self.concentration < 0:
             raise ValueError("Mass and temperature must be positive and concentration nonnegative.")
@@ -55,7 +44,8 @@ class SimulationConfig:
 
     def __post_init__(self) -> None:
         for name, value, minimum in (
-            ("steps", self.steps, 0), ("samples", self.samples, 1),
+            ("steps", self.steps, 0),
+            ("samples", self.samples, 1),
             ("record_every", self.record_every, 1),
         ):
             if not isinstance(value, Integral) or value < minimum:
@@ -64,24 +54,6 @@ class SimulationConfig:
             raise ValueError("dt must be positive and finite.")
         if self.seed is not None and (not isinstance(self.seed, Integral) or self.seed < 0):
             raise ValueError("seed must be a nonnegative integer or None.")
-
-
-@dataclass(frozen=True, slots=True)
-class MomentumGrid:
-    spec: GridSpec
-    spacing: Floats
-    points: Floats
-
-    @classmethod
-    def from_spec(cls, spec: GridSpec) -> "MomentumGrid":
-        spacing = 2 * spec.cutoff / np.asarray(spec.shape, dtype=np.float64)
-        axes = [(np.arange(n) + 0.5) * dp - spec.cutoff for n, dp in zip(spec.shape, spacing)]
-        points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
-        return cls(spec, spacing, points)
-
-    @property
-    def cell_volume(self) -> float:
-        return prod(self.spacing)
 
 
 @dataclass(slots=True)

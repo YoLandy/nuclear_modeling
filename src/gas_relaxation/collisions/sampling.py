@@ -7,7 +7,7 @@ import numpy as np
 from numba import njit
 from numpy.typing import NDArray
 
-from .model import Distribution, Floats
+from ..model import Distribution, Floats
 
 Indices = NDArray[np.int64]
 
@@ -26,8 +26,12 @@ def sampleable_nodes(state: Distribution) -> Indices:
 
 
 def sample_collisions(
-    a: Distribution, b: Distribution, allowed_a: Indices, allowed_b: Indices,
-    samples: int, rng: np.random.Generator,
+    a: Distribution,
+    b: Distribution,
+    allowed_a: Indices,
+    allowed_b: Indices,
+    samples: int,
+    rng: np.random.Generator,
 ) -> CollisionBatch:
     ia = rng.choice(allowed_a, size=samples)
     ib = rng.choice(allowed_b, size=samples)
@@ -40,9 +44,8 @@ def sample_collisions(
     theta = np.arccos(rng.random(len(ia)))
     azimuth = rng.uniform(0, 2 * np.pi, size=len(ia))
     outgoing_a, outgoing_b = elastic_momenta(pa, pb, a.species.mass, b.species.mass, theta, azimuth)
-    keep = (
-        (np.einsum("ij,ij->i", outgoing_a, outgoing_a) < a.grid.spec.cutoff**2)
-        & (np.einsum("ij,ij->i", outgoing_b, outgoing_b) < b.grid.spec.cutoff**2)
+    keep = (np.einsum("ij,ij->i", outgoing_a, outgoing_a) < a.grid.spec.cutoff**2) & (
+        np.einsum("ij,ij->i", outgoing_b, outgoing_b) < b.grid.spec.cutoff**2
     )
     return CollisionBatch(ia[keep], ib[keep], outgoing_a[keep], outgoing_b[keep])
 

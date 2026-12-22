@@ -6,8 +6,8 @@ import numpy as np
 from numba import njit
 from numpy.typing import NDArray
 
-from .collisions import CollisionBatch, Indices
-from .model import Distribution, Floats, MomentumGrid
+from ..model import Distribution, Floats, MomentumGrid
+from .sampling import CollisionBatch, Indices
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,14 +24,25 @@ def cutoff_mask(grid: MomentumGrid) -> NDArray[np.bool_]:
 
 
 def project_pairs(
-    grid: MomentumGrid, batch: CollisionBatch, *, inside_cutoff: NDArray[np.bool_] | None = None,
+    grid: MomentumGrid,
+    batch: CollisionBatch,
+    *,
+    inside_cutoff: NDArray[np.bool_] | None = None,
 ) -> PairProjection:
     if inside_cutoff is None:
         inside_cutoff = cutoff_mask(grid)
-    return PairProjection(*_project_pairs(
-        grid.points, grid.spec.shape, grid.spec.cutoff, grid.spacing,
-        batch.incoming_a, batch.incoming_b, batch.outgoing_a, inside_cutoff,
-    ))
+    return PairProjection(
+        *_project_pairs(
+            grid.points,
+            grid.spec.shape,
+            grid.spec.cutoff,
+            grid.spacing,
+            batch.incoming_a,
+            batch.incoming_b,
+            batch.outgoing_a,
+            inside_cutoff,
+        )
+    )
 
 
 @njit(cache=True)
@@ -99,7 +110,10 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cuto
             best_distance = np.inf
             nearest_point = points[corners[nearest, 0]]
             for k in range(count):
-                if nearest_energy < exact_energy <= energies[k] or energies[k] <= exact_energy < nearest_energy:
+                if (
+                    nearest_energy < exact_energy <= energies[k]
+                    or energies[k] <= exact_energy < nearest_energy
+                ):
                     distance = _distance_squared(nearest_point, points[corners[k, 0]])
                     if distance < best_distance:
                         other, best_distance = k, distance
@@ -117,14 +131,19 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cuto
 
 
 def advance_self(
-    state: Distribution, batch: CollisionBatch, scale: float, *,
+    state: Distribution,
+    batch: CollisionBatch,
+    scale: float,
+    *,
     inside_cutoff: NDArray[np.bool_] | None = None,
 ) -> int:
     projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
     valid = projection.valid
     ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
     nodes, weights = projection.nodes[valid], projection.upper_weight[valid]
-    relative_speed = np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
+    relative_speed = (
+        np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
+    )
     rates = _self_rates(state.values, ia, ib, nodes, weights, relative_speed)
     amounts = rates * (scale / state.grid.cell_volume)
     if not np.isfinite(amounts).all():
@@ -168,7 +187,9 @@ def apply_self_transfers(values, ia, ib, nodes, weights, amounts):
         lower = amount - upper
         count = 0
 
-        for node, change in zip((ia[i], ib[i], p, q, r, s), (-amount, -amount, lower, lower, upper, upper)):
+        for node, change in zip(
+            (ia[i], ib[i], p, q, r, s), (-amount, -amount, lower, lower, upper, upper)
+        ):
             j = 0
             while j < count and unique_nodes[j] != node:
                 j += 1
