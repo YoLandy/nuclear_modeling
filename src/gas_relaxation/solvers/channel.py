@@ -291,16 +291,22 @@ def solve_channel(
     interval: float = 0.05,
     right_density: float = 0.0,
     on_sample: Callable[[ChannelBalance], None] | None = None,
+    symmetric: bool = False,
 ) -> ChannelResult:
-    """Advance the full quarter domain and collect fields without performing file I/O."""
+    """Compute all quarter-domain fields, optionally using y/z symmetry in storage."""
     count = interval_count(duration, interval)
     mesh = solver.mesh
-    state = solver.initial_distribution(right_density)
+    steps_per_interval = solver._step_count(interval)
+    if symmetric:
+        state = SymmetricChannel(solver, interval / steps_per_interval, right_density=right_density)
+    else:
+        state = solver.initial_distribution(right_density)
     times = np.arange(count + 1) * interval
     shape = (len(times), len(mesh.volumes))
     fields = ChannelFields(np.empty(shape), np.empty((*shape, 3)), np.empty(shape))
     # In the initial Maxwellian each column of g is the density.
-    initial_number = float(mesh.volumes @ state.g[:, 0])
+    initial_n = state.g[state.mapping, 0] if isinstance(state, SymmetricChannel) else state.g[:, 0]
+    initial_number = float(mesh.volumes @ initial_n)
     g_min, g_max = sorted((1.0, right_density))
     tolerance = 1e-11 * g_max
     regions = [mesh.zones == z for z in (Zone.UPSTREAM, Zone.CHANNEL, Zone.DOWNSTREAM)]
@@ -309,11 +315,15 @@ def solve_channel(
     steps = 0
     for j, t in enumerate(times):
         if j:
-            nsteps, added = solver.advance(state, interval)
+            if isinstance(state, SymmetricChannel):
+                nsteps = steps_per_interval
+                added = state.advance(nsteps)
+            else:
+                nsteps, added = solver.advance(state, interval)
             dt = interval / nsteps
             steps += nsteps
             number_in += added
-        current = solver.fields(state)
+        current = state.fields() if isinstance(state, SymmetricChannel) else solver.fields(state)
         fields.density[j] = current.density
         fields.velocity[j] = current.velocity
         fields.temperature[j] = current.temperature

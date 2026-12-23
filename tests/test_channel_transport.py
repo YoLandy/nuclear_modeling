@@ -296,3 +296,18 @@ def test_invalid_sampling_leaves_previous_output_intact(tmp_path):
     with pytest.raises(ValueError, match="multiple"):
         run(tmp_path, nodes=4, resolution=16, interval=0.05, duration=0.075)
     assert path.read_text() == "previous run"
+
+
+@pytest.mark.parametrize("right_density", [0.0, 1e-7])
+def test_symmetric_output_matches_full_channel(solver, right_density):
+    options = dict(duration=0.3, interval=0.1, right_density=right_density)
+    full = solve_channel(solver, **options)
+    recorded = []
+    reduced = solve_channel(solver, symmetric=True, on_sample=recorded.append, **options)
+    assert recorded == reduced.balance
+    np.testing.assert_array_equal(reduced.times, full.times)
+    np.testing.assert_allclose(reduced.balance, full.balance, atol=1e-12, rtol=0)
+    for name in ("density", "velocity", "temperature"):
+        np.testing.assert_allclose(
+            getattr(reduced.fields, name), getattr(full.fields, name), atol=1e-12, rtol=0
+        )
