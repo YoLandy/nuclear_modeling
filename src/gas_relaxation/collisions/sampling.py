@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import cos, hypot, sin
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 from numpy.typing import NDArray
 
 from ..model import Distribution, Floats
@@ -35,19 +35,32 @@ def sample_collisions(
 ) -> CollisionBatch:
     ia = rng.choice(allowed_a, size=samples)
     ib = rng.choice(allowed_b, size=samples)
-    pa, pb = a.grid.points[ia], b.grid.points[ib]
 
-    # Preserve the reference notebook's cutoff on the difference of momenta.
-    difference = pb - pa
-    keep = np.einsum("ij,ij->i", difference, difference) < a.grid.spec.cutoff**2
-    ia, ib, pa, pb = ia[keep], ib[keep], pa[keep], pb[keep]
+    # Keep the original einsum order at the strict cutoff, and consume RNG
+    # draws in the same order. Gather full momentum rows only for survivors.
+    difference = _differences(a.grid.points, b.grid.points, ia, ib)
+    keep = np.flatnonzero(np.einsum("ij,ij->i", difference, difference) < a.grid.spec.cutoff**2)
+    ia, ib = ia[keep], ib[keep]
+    pa, pb = a.grid.points.take(ia, axis=0), b.grid.points.take(ib, axis=0)
     theta = np.arccos(rng.random(len(ia)))
     azimuth = rng.uniform(0, 2 * np.pi, size=len(ia))
     outgoing_a, outgoing_b = elastic_momenta(pa, pb, a.species.mass, b.species.mass, theta, azimuth)
     keep = (np.einsum("ij,ij->i", outgoing_a, outgoing_a) < a.grid.spec.cutoff**2) & (
         np.einsum("ij,ij->i", outgoing_b, outgoing_b) < b.grid.spec.cutoff**2
     )
-    return CollisionBatch(ia[keep], ib[keep], outgoing_a[keep], outgoing_b[keep])
+    rows = np.flatnonzero(keep)
+    return CollisionBatch(
+        ia[rows], ib[rows], outgoing_a.take(rows, axis=0), outgoing_b.take(rows, axis=0)
+    )
+
+
+@njit(cache=True, boundscheck=True)
+def _differences(points_a, points_b, ia, ib):
+    result = np.empty((len(ia), 3))
+    for i in range(len(ia)):
+        for j in range(3):
+            result[i, j] = points_b[ib[i], j] - points_a[ia[i], j]
+    return result
 
 
 @njit(cache=True)
@@ -68,13 +81,13 @@ def rotate_relative_velocity(gx, gy, gz, theta, azimuth):
     )
 
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def elastic_momenta(pa, pb, mass_a, mass_b, theta, azimuth):
     """Rotate relative velocity and keep the centre-of-mass velocity fixed."""
     outgoing_a, outgoing_b = np.empty_like(pa), np.empty_like(pb)
     reduced_mass = mass_a * mass_b / (mass_a + mass_b)
     fraction_a = mass_a / (mass_a + mass_b)
-    for i in range(len(pa)):
+    for i in prange(len(pa)):
         ax, ay, az = pa[i]
         bx, by, bz = pb[i]
         vx = bx / mass_b - ax / mass_a

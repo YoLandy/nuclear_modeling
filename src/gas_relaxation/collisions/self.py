@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 from numpy.typing import NDArray
 
 from ..model import Distribution, Floats, MomentumGrid
@@ -56,17 +56,18 @@ def _inside(ix, iy, iz, nx, ny, nz):
     return 0 <= ix < nx and 0 <= iy < ny and 0 <= iz < nz
 
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cutoff):
     nx, ny, nz = shape
     x_stride = ny * nz
     result = np.zeros((len(ia), 4), dtype=np.int64)
     upper_weight = np.zeros(len(ia))
     valid = np.zeros(len(ia), dtype=np.bool_)
-    corners = np.empty((8, 2), dtype=np.int64)
-    energies = np.empty(8)
 
-    for i in range(len(ia)):
+    for i in prange(len(ia)):
+        # Scratch must be private to the worker evaluating this pair.
+        corners = np.empty((8, 2), dtype=np.int64)
+        energies = np.empty(8)
         a, b = ia[i], ib[i]
         exact_energy = 0.25 * _distance_squared(points[a], points[b])
         sx = a // x_stride + b // x_stride
@@ -123,8 +124,8 @@ def _project_pairs(points, shape, cutoff, spacing, ia, ib, outgoing, inside_cuto
             low, high = (nearest, other) if nearest_energy < exact_energy else (other, nearest)
             upper_weight[i] = (exact_energy - energies[low]) / (energies[high] - energies[low])
 
-        result[i, :2] = corners[low]
-        result[i, 2:] = corners[high]
+        result[i, 0], result[i, 1] = corners[low, 0], corners[low, 1]
+        result[i, 2], result[i, 3] = corners[high, 0], corners[high, 1]
         valid[i] = True
 
     return result, upper_weight, valid
@@ -138,13 +139,11 @@ def advance_self(
     inside_cutoff: NDArray[np.bool_] | None = None,
 ) -> int:
     projection = project_pairs(state.grid, batch, inside_cutoff=inside_cutoff)
-    valid = projection.valid
-    ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
-    nodes, weights = projection.nodes[valid], projection.upper_weight[valid]
-    relative_speed = (
-        np.linalg.norm(state.grid.points[ia] - state.grid.points[ib], axis=1) / state.species.mass
+    ia, ib = batch.incoming_a, batch.incoming_b
+    nodes, weights = projection.nodes, projection.upper_weight
+    rates = _self_rates(
+        state.values, ia, ib, nodes, weights, projection.valid, state.grid.points, state.species.mass
     )
-    rates = _self_rates(state.values, ia, ib, nodes, weights, relative_speed)
     amounts = rates * (scale / state.grid.cell_volume)
     if not np.isfinite(amounts).all():
         raise FloatingPointError("Self-collision integral produced a non-finite transfer.")
@@ -152,9 +151,11 @@ def advance_self(
 
 
 @njit(cache=True)
-def _self_rates(values, ia, ib, nodes, weights, speeds):
+def _self_rates(values, ia, ib, nodes, weights, valid, points, mass):
     rates = np.zeros(len(ia))
     for i in range(len(ia)):
+        if not valid[i]:
+            continue
         p, q, r, s = nodes[i]
         lower = values[p] * values[q]
         if lower <= 1e-13:
@@ -167,7 +168,8 @@ def _self_rates(values, ia, ib, nodes, weights, speeds):
             outgoing = 0.0
         else:
             outgoing = np.exp((1 - weight) * np.log(lower) + weight * np.log(upper))
-        rates[i] = (values[ia[i]] * values[ib[i]] - outgoing) * speeds[i]
+        speed = np.sqrt(_distance_squared(points[ia[i]], points[ib[i]])) / mass
+        rates[i] = (values[ia[i]] * values[ib[i]] - outgoing) * speed
     return rates
 
 

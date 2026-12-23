@@ -1,7 +1,7 @@
 """Evaluate the collision integral and apply conservative updates to both gases."""
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 from ..model import Distribution
 from .projection import project
@@ -12,12 +12,14 @@ def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: floa
     projection_a = project(a.grid, batch.outgoing_a)
     projection_b = project(b.grid, batch.outgoing_b)
     valid = projection_a.valid & projection_b.valid
-    ia, ib = batch.incoming_a[valid], batch.incoming_b[valid]
-    nodes_a, nodes_b = projection_a.nodes[valid], projection_b.nodes[valid]
-    weights_a, weights_b = projection_a.weights[valid], projection_b.weights[valid]
-
-    velocities = a.grid.points[ia] / a.species.mass - b.grid.points[ib] / b.species.mass
-    relative_speeds = np.linalg.norm(velocities, axis=1)
+    # Invalid pairs receive zero rates, skipped by apply_transfers. Avoid
+    # copying four large stencil arrays before every update.
+    ia, ib = batch.incoming_a, batch.incoming_b
+    nodes_a, nodes_b = projection_a.nodes, projection_b.nodes
+    weights_a, weights_b = projection_a.weights, projection_b.weights
+    relative_speeds = _speeds(
+        a.grid.points, b.grid.points, ia, ib, a.species.mass, b.species.mass, valid
+    )
     rates = collision_rates(
         a.values,
         b.values,
@@ -48,12 +50,27 @@ def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: floa
 
 
 @njit(cache=True)
+def _speeds(pa, pb, ia, ib, ma, mb, valid):
+    speeds = np.zeros(len(ia))
+    for i in range(len(ia)):
+        if valid[i]:
+            a, b = ia[i], ib[i]
+            dx = pa[a, 0] / ma - pb[b, 0] / mb
+            dy = pa[a, 1] / ma - pb[b, 1] / mb
+            dz = pa[a, 2] / ma - pb[b, 2] / mb
+            speeds[i] = np.sqrt(dx * dx + dy * dy + dz * dz)
+    return speeds
+
+
+@njit(cache=True, parallel=True)
 def collision_rates(fa, fb, ia, ib, nodes_a, nodes_b, weights_a, weights_b, speeds):
     """Use the incoming distribution and the weighted outgoing log distribution."""
     rates = np.zeros(len(ia), dtype=np.float64)
     floor = 1e-300
     threshold = 1e-15
-    for i in range(len(ia)):
+    for i in prange(len(ia)):
+        if speeds[i] == 0:
+            continue
         in_a, in_b = fa[ia[i]], fb[ib[i]]
         if in_a <= threshold or in_b <= threshold:
             continue

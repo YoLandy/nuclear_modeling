@@ -80,3 +80,19 @@ def test_pre_refactor_imports_resolve_to_the_same_implementations():
     assert old_project is project
     assert old_plot is plot_history
     assert old_simulate is simulate
+
+
+def test_combined_result_is_independent_of_numba_threads():
+    import numba
+
+    threads = numba.get_num_threads()
+    cfg = SimulationConfig(steps=4, samples=17_000, seed=83, include_self_collisions=True)
+    try:
+        numba.set_num_threads(1)
+        serial = simulate(cfg)
+    finally:
+        numba.set_num_threads(threads)
+    parallel = simulate(cfg)
+    assert serial.history == parallel.history
+    np.testing.assert_array_equal(serial.a.values, parallel.a.values)
+    np.testing.assert_array_equal(serial.b.values, parallel.b.values)
