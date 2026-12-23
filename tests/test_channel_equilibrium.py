@@ -40,6 +40,15 @@ def test_window_rejects_missing_time_and_transient_mean_excursion():
     assert not converged(rows)
 
 
+def test_filling_balance_includes_dilute_half():
+    mesh = build_channel_mesh(16)
+    n = np.where(mesh.centers[:, 0] < 0.5, 1.0, RIGHT_DENSITY)
+    row = measure(0, mesh, n, np.zeros_like(mesh.centers), np.ones_like(n), net=0.0)
+    expected = mesh.volumes.sum() * (1 + RIGHT_DENSITY) / 2
+    assert row["particles"] == pytest.approx(expected, rel=0, abs=1e-15)
+    assert abs(row["residual"]) < 1e-15
+
+
 def test_corner_at_membrane_and_mass_balance():
     mesh = build_channel_mesh(16)
     n = np.ones_like(mesh.volumes)

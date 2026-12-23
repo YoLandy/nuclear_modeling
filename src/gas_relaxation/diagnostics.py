@@ -1,6 +1,7 @@
 """Macroscopic observables from momentum distributions and normalized channel fields."""
 
 from dataclasses import dataclass
+from math import fsum
 
 import numpy as np
 
@@ -32,6 +33,11 @@ class ChannelFields:
     density: Floats
     velocity: Floats
     temperature: Floats
+
+
+def particle_number(volumes: Floats, density: Floats) -> float:
+    """Integrate density with the same accuracy for strided and contiguous fields."""
+    return fsum(volumes * density)
 
 
 def channel_moments(g: Floats, grid: MomentumGrid, weights: Floats) -> ChannelFields:

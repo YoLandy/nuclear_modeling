@@ -1,9 +1,11 @@
 """Stopping criteria and diagnostics for filling an open channel."""
 
 import itertools
+from math import fsum
 
 import numpy as np
 
+from ..diagnostics import particle_number
 from ..grids.channel import ChannelMesh, Zone
 
 RIGHT_DENSITY = 1e-7
@@ -45,8 +47,9 @@ def measure(
     """Track global conservation and a probe next to the downstream membrane."""
     corner = np.argmin(np.sum((mesh.centers - [1.0, 1.0, 1.0]) ** 2, axis=1))
     # The two reservoirs and the channel halves have equal volumes on each side.
-    initial = mesh.volumes.sum() * (1 + right_density) / 2
-    total = float(mesh.volumes @ n)
+    half_volume = fsum(mesh.volumes) / 2
+    initial = half_volume + half_volume * right_density
+    total = particle_number(mesh.volumes, n)
     residual = total - initial - net
     filled = n > 0
     if not (
