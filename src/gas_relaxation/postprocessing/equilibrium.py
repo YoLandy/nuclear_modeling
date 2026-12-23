@@ -1,7 +1,6 @@
 """Stopping criteria and diagnostics for filling an open channel."""
 
 import itertools
-from math import fsum
 
 import numpy as np
 
@@ -47,7 +46,7 @@ def measure(
     """Track global conservation and a probe next to the downstream membrane."""
     corner = np.argmin(np.sum((mesh.centers - [1.0, 1.0, 1.0]) ** 2, axis=1))
     # The two reservoirs and the channel halves have equal volumes on each side.
-    half_volume = fsum(mesh.volumes) / 2
+    half_volume = float(np.sum(mesh.volumes)) / 2
     initial = half_volume + half_volume * right_density
     total = particle_number(mesh.volumes, n)
     residual = total - initial - net
