@@ -19,12 +19,12 @@ import numpy as np
 from ..diagnostics import ChannelFields, channel_moments
 from ..grids.channel import ChannelMesh, FaceTag, Zone
 from ..grids.momentum import GridSpec
-from ..model import Distribution, Floats, Species
+from ..model import Distribution, Floats, SpatialDistribution, Species
 from ..transport.coefficients import index_cell_faces, transport_rates
 from ..transport.finite_volume import advance_full, advance_symmetric
 
 
-def _initial_distribution(x: Floats, velocity_count: int, right_density: float) -> Floats:
+def _initial_g(x: Floats, velocity_count: int, right_density: float) -> Floats:
     """At rest and T=1, g=f/M is constant across velocities in each cell.
 
     x is the cell centre in units of W. The full domain spans [-1.5, 2.5],
@@ -61,22 +61,35 @@ class FreeMolecularTransport:
             raise ValueError("The channel needs an even number of nodes per axis, at least 4.")
         spec = GridSpec((nodes,) * 3, cutoff)
         gas = Species(mass=1.0, concentration=1.0, temperature=1.0, drift_x=0.0, grid=spec)
-        bath = Distribution.maxwellian(gas)
-        self.grid = bath.grid
-        self.weights = bath.values * self.grid.cell_volume
+        self.reference = Distribution.maxwellian(gas)
+        self.reference.values.setflags(write=False)
+        self.grid = self.reference.grid
+        self.weights = self.reference.values * self.grid.cell_volume
         # The truncated midpoint rule reproduces unit density, but T is approximate.
         speed_squared = np.sum(self.grid.points**2, axis=1)
         self.equilibrium_temperature = float(self.weights @ speed_squared / 3)
         indices = np.arange(len(self.grid.points)).reshape(spec.shape)
         self.mirror = np.stack([np.flip(indices, axis=i).ravel() for i in range(3)])
 
-    def initial(self, right_density: float = 0.0) -> Floats:
+    def initial_distribution(self, right_density: float = 0.0) -> SpatialDistribution:
         """At rest, T=1, with densities 1 and right_density across x/W=0.5."""
-        return _initial_distribution(self.mesh.centers[:, 0], len(self.weights), right_density)
+        g = _initial_g(self.mesh.centers[:, 0], len(self.weights), right_density)
+        return SpatialDistribution(self.mesh, self.reference, g)
 
-    def fields(self, g: Floats) -> ChannelFields:
+    def initial(self, right_density: float = 0.0) -> Floats:
+        """Return only the normalized array for callers working directly with g."""
+        return self.initial_distribution(right_density).g
+
+    def _values(self, state: SpatialDistribution | Floats) -> Floats:
+        if isinstance(state, SpatialDistribution):
+            if state.mesh is not self.mesh or state.reference is not self.reference:
+                raise ValueError("Expected this solver's mesh and reference Maxwellian.")
+            return state.g
+        return state
+
+    def fields(self, g: SpatialDistribution | Floats) -> ChannelFields:
         """Evaluate the moments of f = g M in each supplied spatial cell."""
-        return channel_moments(g, self.grid, self.weights)
+        return channel_moments(self._values(g), self.grid, self.weights)
 
     def _step_count(self, interval: float) -> int:
         if not np.isfinite(interval) or interval <= 0:
@@ -87,8 +100,9 @@ class FreeMolecularTransport:
         """Largest uniform CFL-safe step that divides the output interval."""
         return interval / self._step_count(interval)
 
-    def advance(self, g: Floats, interval: float) -> tuple[int, float]:
+    def advance(self, g: SpatialDistribution | Floats, interval: float) -> tuple[int, float]:
         """Advance g in place. Return the step count and integrated net influx at AH."""
+        g = self._values(g)
         if g.shape != (len(self.mesh.volumes), len(self.weights)) or g.dtype != np.float64:
             raise ValueError("Expected a float64 distribution for this mesh and momentum grid.")
         steps = self._step_count(interval)
@@ -190,7 +204,7 @@ class SymmetricChannel:
             volumes,
             order,
         )
-        self.g = _initial_distribution(x[keep], len(solver.weights), right_density)
+        self.g = _initial_g(x[keep], len(solver.weights), right_density)
         self.scratch = self.g.copy()
 
     def restore(self, g: Floats) -> None:
@@ -231,6 +245,10 @@ class SymmetricChannel:
         full = self.g[self.mapping]
         full[self.swap] = full[self.swap][:, self.perm]
         return full
+
+    def expand_distribution(self) -> SpatialDistribution:
+        """Take an independent full snapshot, indexed by the original mesh cell IDs."""
+        return SpatialDistribution(self.solver.mesh, self.solver.reference, self.expand())
 
 
 class ChannelBalance(NamedTuple):
@@ -277,12 +295,12 @@ def solve_channel(
     """Advance the full quarter domain and collect fields without performing file I/O."""
     count = interval_count(duration, interval)
     mesh = solver.mesh
-    g = solver.initial(right_density)
+    state = solver.initial_distribution(right_density)
     times = np.arange(count + 1) * interval
-    shape = (len(times), len(g))
+    shape = (len(times), len(mesh.volumes))
     fields = ChannelFields(np.empty(shape), np.empty((*shape, 3)), np.empty(shape))
     # In the initial Maxwellian each column of g is the density.
-    initial_number = float(mesh.volumes @ g[:, 0])
+    initial_number = float(mesh.volumes @ state.g[:, 0])
     g_min, g_max = sorted((1.0, right_density))
     tolerance = 1e-11 * g_max
     regions = [mesh.zones == z for z in (Zone.UPSTREAM, Zone.CHANNEL, Zone.DOWNSTREAM)]
@@ -291,18 +309,18 @@ def solve_channel(
     steps = 0
     for j, t in enumerate(times):
         if j:
-            nsteps, added = solver.advance(g, interval)
+            nsteps, added = solver.advance(state, interval)
             dt = interval / nsteps
             steps += nsteps
             number_in += added
-        current = solver.fields(g)
+        current = solver.fields(state)
         fields.density[j] = current.density
         fields.velocity[j] = current.velocity
         fields.temperature[j] = current.temperature
         total = float(mesh.volumes @ current.density)
         residual = total - initial_number - number_in
         means = [float(np.average(current.density[r], weights=mesh.volumes[r])) for r in regions]
-        low, high = float(g.min()), float(g.max())
+        low, high = float(state.g.min()), float(state.g.max())
         if not (
             max(0.0, g_min - tolerance) <= low <= high <= g_max + tolerance
             and abs(residual) < 1e-10 * g_max

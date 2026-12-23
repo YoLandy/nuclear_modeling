@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- В [расчёте канала](docs/channel.md#как-получить-распределение-в-одной-ячейке) появился `SpatialDistribution`. Метод `cell(i)` возвращает локальный `Distribution`, а `update_cell(i, local)` записывает изменения в одну ячейку. Сохранены вызовы с массивом `g` и формат контрольных точек.
 - Экспорт сетки вызывается через [write_msh(mesh, path)](src/gas_relaxation/grids/gmsh.py). Типы граней и зоны собраны в `FaceTag` и `Zone`. Числовые метки сеток и архивов сохранены.
 - В [решателе канала](src/gas_relaxation/solvers/channel.py) группы граней и коэффициентов переноса доступны через `solver.faces` и `solver.rates`. Геометрия и коэффициенты вынесены в [CellFaces и TransportRates](src/gas_relaxation/transport/coefficients.py). Сигнатуры и код функций Numba сохранены.
 - В описаниях [одномерного переноса](docs/transport.md) и [канала](docs/channel.md) формулы сопоставлены с параметрами функций.
