@@ -1,4 +1,4 @@
-"""Parameters and values for the homogeneous gas problem."""
+"""Gas parameters, local distributions and normalized spatial distributions."""
 
 from dataclasses import dataclass
 from math import isfinite
@@ -6,6 +6,7 @@ from numbers import Integral
 
 import numpy as np
 
+from .grids.channel import ChannelMesh
 from .grids.momentum import Floats, GridSpec, MomentumGrid
 
 
@@ -77,3 +78,56 @@ class Distribution:
         values = np.exp(log_values - log_values.max())
         values *= species.concentration / (values.sum() * grid.cell_volume)
         return cls(species, grid, values)
+
+
+@dataclass(slots=True)
+class SpatialDistribution:
+    """Full channel state with one row of g = f / M per mesh cell.
+
+    All cells share the reference Maxwellian M and its momentum grid.
+    Only a requested cell is converted to a local distribution.
+    """
+
+    mesh: ChannelMesh
+    reference: Distribution
+    g: Floats
+
+    def __post_init__(self) -> None:
+        size = len(self.reference.grid.points)
+        m = self.reference.values
+        if m.shape != (size,) or not np.isfinite(m).all() or np.any(m <= 0):
+            raise ValueError("Expected a finite, positive reference at every momentum node.")
+        if self.g.shape != (len(self.mesh.volumes), size) or self.g.dtype != np.float64:
+            raise ValueError("Expected a float64 array with one row per cell and column per node.")
+        if not self.g.flags.writeable:
+            raise ValueError("The normalized distribution must be writable.")
+
+    def _row(self, i: int) -> Floats:
+        if not isinstance(i, Integral) or isinstance(i, bool) or not 0 <= i < len(self.g):
+            raise IndexError("Invalid spatial cell index.")
+        return self.g[i]
+
+    def cell(self, i: int) -> Distribution:
+        """Return independent f values. Use moments() for the actual local gas state."""
+        ref = self.reference
+        return Distribution(ref.species, ref.grid, self._row(i) * ref.values)
+
+    def update_cell(self, i: int, local: Distribution) -> None:
+        """Replace one row by f / M after checking that the local state is compatible."""
+        row = self._row(i)
+        ref = self.reference
+        if local.species.mass != ref.species.mass:
+            raise ValueError("Incompatible particle mass.")
+        if local.grid is not ref.grid and (
+            local.grid.spec != ref.grid.spec
+            or not np.array_equal(local.grid.points, ref.grid.points)
+            or not np.array_equal(local.grid.spacing, ref.grid.spacing)
+        ):
+            raise ValueError("Incompatible momentum grid.")
+        if local.values.shape != row.shape or local.values.dtype != np.float64:
+            raise ValueError("Expected one float64 value per momentum node.")
+        with np.errstate(over="ignore"):
+            normalized = local.values / ref.values
+        if not np.isfinite(normalized).all() or np.any(normalized < 0):
+            raise ValueError("The normalized distribution must be finite and nonnegative.")
+        row[:] = normalized

@@ -1,10 +1,11 @@
-"""Observable moments of a distribution on the momentum grid."""
+"""Macroscopic observables from momentum distributions and normalized channel fields."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from .model import Distribution
+from .grids.momentum import MomentumGrid
+from .model import Distribution, Floats
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,3 +25,26 @@ def moments(state: Distribution) -> Moments:
     positive = f[f > 0]
     h = float(volume * np.sum(positive * np.log(positive)))
     return Moments(float(volume * f.sum()), (float(p[0]), float(p[1]), float(p[2])), energy, h)
+
+
+@dataclass(frozen=True)
+class ChannelFields:
+    density: Floats
+    velocity: Floats
+    temperature: Floats
+
+
+def channel_moments(g: Floats, grid: MomentumGrid, weights: Floats) -> ChannelFields:
+    """Number density, mean velocity and temperature for m=k_B=1.
+
+    In vacuum neither velocity nor temperature is defined.
+    """
+    n = g @ weights
+    v = grid.points
+    means = g @ (weights[:, None] * np.column_stack((v, (v * v).sum(axis=1))))
+    vacuum = n == 0
+    means[vacuum] = np.nan
+    means /= np.where(vacuum, 1.0, n)[:, None]
+    u = means[:, :3]
+    temperature = (means[:, 3] - (u * u).sum(axis=1)) / 3.0
+    return ChannelFields(n, u, temperature)

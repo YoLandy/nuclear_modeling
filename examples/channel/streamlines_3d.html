@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Трёхмерные линии тока в канале</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f3f6f8;
+      color: #183449;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 1230px;
+      margin: 1.5vh auto;
+      background: white;
+      padding: 16px 22px;
+    }
+    nav,
+    .group,
+    footer,
+    label {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    nav {
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #dfebef;
+    }
+    button,
+    a,
+    select {
+      border: 1px solid #cadae4;
+      color: inherit;
+      background: white;
+      text-decoration: none;
+      border-radius: 6px;
+      padding: 7px 13px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    button:hover,
+    a:hover {
+      background: #eaf4fc;
+    }
+    [aria-pressed="true"],
+    #play {
+      background: #154963;
+      color: white;
+      border-color: #154963;
+    }
+    #view {
+      touch-action: none;
+      cursor: grab;
+      outline-offset: 2px;
+    }
+    #view:active {
+      cursor: grabbing;
+    }
+    svg {
+      width: 100%;
+      height: auto;
+      max-height: clamp(310px, 100vh - 295px, 740px);
+      display: block;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    input {
+      accent-color: #154963;
+      cursor: pointer;
+    }
+    #time {
+      min-width: 160px;
+      flex: 1;
+    }
+    #play {
+      width: 94px;
+    }
+    select,
+    output {
+      font-variant-numeric: tabular-nums;
+    }
+    footer {
+      border-top: 1px solid #dfebef;
+      padding: 10px 0;
+      gap: 9px;
+    }
+    #stats {
+      justify-content: space-evenly;
+      background: #f2f7fa;
+      color: #36576b;
+      padding: 8px 10px;
+      gap: 7px 18px;
+      font-size: 14px;
+    }
+    #stats b {
+      font-variant-numeric: tabular-nums;
+      color: #102f43;
+      margin-left: 6px;
+    }
+    #jump {
+      gap: 5px;
+    }
+    #jump button {
+      padding: 3px 10px;
+      font-size: 14px;
+    }
+    #shortcuts {
+      justify-content: space-between;
+      margin: 0 0 8px;
+    }
+    #moment {
+      width: 117px;
+    }
+    p {
+      font-size: 14px;
+      color: #4a6679;
+      margin: 4px 0;
+    }
+    @media (max-width: 760px) {
+      main {
+        padding: 8px;
+      }
+      body {
+        font-size: 13px;
+      }
+      button,
+      a {
+        padding: 5px 8px;
+      }
+      #time {
+        flex-basis: 100%;
+      }
+    }
+  </style>
+  <main>
+    <nav>
+      <div class="group">
+        <button id="full">Вся область</button><button id="tank">Правый резервуар</button
+        ><button id="end">С торца</button>
+      </div>
+      <div class="group" id="grids"></div>
+      <div class="group">
+        <label><input type="checkbox" id="cloud" checked />Обратное течение</label>
+        <label><input type="checkbox" id="lines" checked />Линии тока</label>
+        <label id="fadeLabel"><input type="checkbox" id="fade" checked />Яркость по скорости</label>
+      </div>
+      <div class="group">
+        <button id="reset">Сбросить ракурс</button><a id="save" download>Сохранить SVG</a>
+      </div>
+    </nav>
+    <div
+      id="view"
+      tabindex="0"
+      aria-label="Вращение модели перетаскиванием или стрелками клавиатуры"
+    ></div>
+    <div id="stats" class="group">
+      <span>Средняя n справа <b id="mean"></b></span><span>n в углу <b id="corner_n"></b></span>
+      <span>uₓ в углу <b id="corner"></b></span
+      ><span>Макс. |u| во всей области <b id="peak"></b></span>
+    </div>
+    <footer>
+      <button id="play">Пуск</button>
+      <div class="group">
+        <button id="prev" aria-label="Предыдущий кадр">‹</button>
+        <select id="moment" aria-label="Выбрать безразмерное время"></select>
+        <button id="next" aria-label="Следующий кадр">›</button>
+      </div>
+      <input type="range" min="0" step="1" id="time" aria-label="Номер кадра" />
+      <output id="value"></output>
+      <select id="speed" aria-label="Скорость воспроизведения">
+        <option value="500">Медленно</option>
+        <option value="170" selected>Обычно</option>
+        <option value="60">Быстро</option>
+      </select>
+    </footer>
+    <div class="group" id="shortcuts">
+      <div class="group" id="jump"></div>
+      <p id="cadence"></p>
+    </div>
+    <p id="explain"></p>
+    <p>
+      Вращайте мышью или стрелками. Колесо меняет масштаб. Точки отмечают часть ячеек с uₓ &lt; 0.
+      Показания в углу относятся к ячейке у перегородки справа.
+    </p>
+  </main>
+  <script>
+    const series = __DATA__;
+    const angles = { full: [-27, 16], tank: [41, 18], end: [90, 0] };
+    const sym = [
+      [-1, -1],
+      [-1, 1],
+      [1, -1],
+      [1, 1],
+    ];
+    const fmt = (v, d) => v.toFixed(d).replace(".", ",").replace("-", "−");
+    const timeText = (t) => String(t).replace(".", ",");
+    function numberText(x) {
+      if (x === null) return "нет газа";
+      if (Math.abs(x) < 1e-12) return "0";
+      if (Math.abs(x) >= 0.001) return fmt(x, 6);
+      const [m, e] = x.toExponential(2).split("e");
+      return (
+        m.replace(".", ",").replace("-", "−") +
+        " × 10" +
+        [...e].map((c) => (c === "-" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[+c])).join("")
+      );
+    }
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const square = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    const b = 3 / 16;
+    const oct = [
+      [-b, -0.5],
+      [b, -0.5],
+      [0.5, -b],
+      [0.5, b],
+      [b, 0.5],
+      [-b, 0.5],
+      [-0.5, b],
+      [-0.5, -b],
+    ];
+    const ring = (x, shape) => shape.map(([y, z]) => [x, y, z]);
+    const sides = (a, b, shape) =>
+      shape.map(([y, z], i) => [
+        [a, y, z],
+        [b, y, z],
+        [b, ...shape[(i + 1) % shape.length]],
+        [a, ...shape[(i + 1) % shape.length]],
+      ]);
+    const ink = "#142f44",
+      navy = "#0e527b",
+      muted = "#456579",
+      hot = "#ce450c";
+    // An absolute reference in simulation units, independent of time and camera.
+    const halfSpeed = 0.03;
+    const intensity = (speed) => speed / (speed + halfSpeed);
+    function render(r, index, view, angle, elev, cloud, lines, zoom, fade = true) {
+      const f = series[r].frames[index],
+        full = view === "full";
+      const A = (angle * Math.PI) / 180,
+        E = (elev * Math.PI) / 180,
+        c = Math.cos(A),
+        s = Math.sin(A),
+        u = Math.cos(E),
+        v = Math.sin(E);
+      const axisX = [c, s, 0],
+        axisY = [s * v, -c * v, -u],
+        eye = [s * u, -c * u, v];
+      const origin = full ? 0.5 : 1.75;
+      const hull = [...ring(full ? -1.5 : 1, square), ...ring(2.5, square)];
+      const span = (a) =>
+        Math.max(...hull.map((p) => dot(p, a))) - Math.min(...hull.map((p) => dot(p, a)));
+      const scale = Math.min(1152 / span(axisX), 640 / span(axisY)) * zoom;
+      const P = (p) => [
+        640 + scale * (dot(p, axisX) - c * origin),
+        448 + scale * (dot(p, axisY) - s * v * origin),
+      ];
+      const xy = (p) => p.map((x) => x.toFixed(2)).join(",");
+      const path = (ps) => ps.map(xy).join(" ");
+      const project = (ps) => ps.map(P);
+      let out =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 870" width="1280" height="870" font-family="Arial,Helvetica,sans-serif" stroke-linecap="round" stroke-linejoin="round"><defs><clipPath id="box"><rect x="10" y="110" width="1260" height="675"/></clipPath></defs><rect width="1280" height="870" fill="white"/>';
+      function text(x, y, str, size = 20, color = ink, w = 400, anchor = "start") {
+        out +=
+          '<text x="' +
+          x +
+          '" y="' +
+          y +
+          '" fill="' +
+          color +
+          '" font-size="' +
+          size +
+          '" font-weight="' +
+          w +
+          '" text-anchor="' +
+          anchor +
+          '">' +
+          str +
+          "</text>";
+      }
+      function poly(points, fill, opacity = 1) {
+        out +=
+          '<polygon points="' + path(points) + '" fill="' + fill + '" opacity="' + opacity + '"/>';
+      }
+      function line(ps, col, w, opacity = 1, dash = "") {
+        out +=
+          '<polyline points="' +
+          path(ps) +
+          '" fill="none" stroke="' +
+          col +
+          '" stroke-width="' +
+          w +
+          '" opacity="' +
+          opacity +
+          '" ' +
+          (dash ? 'stroke-dasharray="' + dash + '"' : "") +
+          "/>";
+      }
+      function mark(p, q, col, size, opacity = 1) {
+        const dx = q[0] - p[0],
+          dy = q[1] - p[1],
+          l = Math.hypot(dx, dy);
+        if (l < 0.02) return;
+        const a = (dx / l) * size,
+          h = (dy / l) * size;
+        poly(
+          [
+            [q[0] + 0.52 * a, q[1] + 0.52 * h],
+            [q[0] - 0.64 * a + 0.4 * h, q[1] - 0.64 * h - 0.4 * a],
+            [q[0] - 0.64 * a - 0.4 * h, q[1] - 0.64 * h + 0.4 * a],
+          ],
+          col,
+          opacity,
+        );
+      }
+      text(
+        44,
+        51,
+        full ? "Линии тока в восьмиугольном канале" : "Линии тока в правом резервуаре",
+        34,
+        ink,
+        700,
+      );
+      text(
+        45,
+        91,
+        "W/" +
+          r +
+          "     ·     " +
+          series[r].nodes +
+          "³ скоростей     ·     Макс. |u| = " +
+          numberText(f.peak),
+        21,
+        muted,
+      );
+      text(1235, 52, "t = " + timeText(f.t), 32, ink, 700, "end");
+      text(
+        1235,
+        91,
+        f.fraction === null
+          ? "В правом резервуаре нет газа"
+          : "uₓ &lt; 0 в " + fmt(100 * f.fraction, 2) + " % объёма правого резервуара",
+        21,
+        muted,
+        400,
+        "end",
+      );
+      out += '<g clip-path="url(#box)">';
+      const parts = full
+        ? [
+            [-1.5, 0, square],
+            [0, 1, oct],
+            [1, 2.5, square],
+          ]
+        : [[1, 2.5, square]];
+      const front = [];
+      for (const [start, end, shape] of parts) {
+        const tube = shape === oct,
+          contour = tube ? "#436e84" : "#5c8093";
+        const faces = [...sides(start, end, shape), ring(start, shape), ring(end, shape)];
+        for (const face of faces) {
+          const behind =
+            face.reduce((acc, p) => acc + dot(p, eye), 0) / face.length <
+            (eye[0] * (start + end)) / 2;
+          if (behind) poly(project(face), tube ? "#93b5c5" : "#cddfe8", tube ? 0.23 : 0.28);
+        }
+        const chords = shape.map(([y, z]) => [
+          [start, y, z],
+          [end, y, z],
+        ]);
+        for (const x of [start, end])
+          for (let j = 0; j < shape.length; j++)
+            chords.push([
+              [x, ...shape[j]],
+              [x, ...shape[(j + 1) % shape.length]],
+            ]);
+        for (const e of chords) {
+          const w = (dot(eye, e[0]) + dot(eye, e[1])) / 2 - (eye[0] * (start + end)) / 2;
+          if (w < 0) line(project(e), contour, 1.15, 0.58, tube ? "" : "6 5");
+          else front.push([project(e), contour, tube ? 1.65 : 1.7]);
+        }
+      }
+      for (const x of full ? [0, 1] : [1]) {
+        const hole = project(ring(x, oct));
+        out +=
+          '<path d="M' +
+          path(project(ring(x, square))) +
+          "Z M" +
+          path(hole) +
+          'Z" fill-rule="evenodd" fill="#9dbdcb" opacity=".13"/>';
+        line([...hole, hole[0]], "#315c70", 1.8, 0.87);
+      }
+      if (cloud) {
+        const rad = Math.max(1.6, (scale / r) * 0.33);
+        // Batch dots with the same display alpha, retaining the raw fraction above.
+        const dots = new Map();
+        for (const p of f.cloud) {
+          const level = Math.round(255 * 0.23 * (fade ? intensity(p[3]) : 1));
+          if (!level) continue;
+          if (!dots.has(level)) dots.set(level, []);
+          dots.get(level).push(p);
+        }
+        for (const [sy, sz] of sym) {
+          for (const [level, points] of dots) {
+            for (let j = 0; j < points.length; j += 24) {
+              const d = points
+                .slice(j, j + 24)
+                .map((p) => "M" + xy(P([p[0], sy * p[1], sz * p[2]])) + "h.01")
+                .join("");
+              out +=
+                '<path d="' +
+                d +
+                '" fill="none" stroke="#f57624" stroke-width="' +
+                2 * rad +
+                '" opacity="' +
+                (level / 255).toFixed(4) +
+                '"/>';
+            }
+          }
+        }
+      }
+      if (lines) {
+        const fragments = [];
+        f.lines.forEach((pts, id) => {
+          if (!pts.length) return;
+          for (const [sy, sz] of sym) {
+            if ((sy < 0 && pts[0][1] === 0) || (sz < 0 && pts[0][2] === 0)) continue;
+            let seg = [],
+              back = false;
+            const flush = () => {
+              if (seg.length > 1)
+                fragments.push({
+                  seg,
+                  back,
+                  id,
+                  depth: seg.reduce((acc, p) => acc + dot(p, eye), 0) / seg.length,
+                });
+              seg = [];
+            };
+            for (const p of pts) {
+              if (!full && p[0] < 1) {
+                flush();
+                continue;
+              }
+              const q = [p[0], sy * p[1], sz * p[2], fade ? intensity(p[4]) : 1],
+                rev = p[3] < 0;
+              if (seg.length && rev !== back) {
+                if (back && p[3] === 0) {
+                  seg.push(q);
+                  flush();
+                } else {
+                  const last = seg[seg.length - 1];
+                  flush();
+                  seg.push(last);
+                }
+              }
+              back = rev;
+              seg.push(q);
+            }
+            flush();
+          }
+        });
+        fragments.sort((a, b) => Number(a.back) - Number(b.back) || a.depth - b.depth);
+        for (const part of fragments) {
+          const ps = project(part.seg),
+            n = ps.length;
+          const color = part.back ? hot : part.id < 4 ? "#075786" : "#2686a0";
+          const w = part.back ? 3.4 : part.id < 4 ? 2.45 : 1.8;
+          const len = [0];
+          for (let j = 1; j < n; j++)
+            len.push(len[j - 1] + Math.hypot(ps[j][0] - ps[j - 1][0], ps[j][1] - ps[j - 1][1]));
+          if (len[n - 1] < 1) continue;
+          // Split where brightness changes along one streamline. Keep arrow
+          // spacing based on the full projected length, independently of opacity.
+          const alpha = part.seg.map((p) => p[3]);
+          const spans = [];
+          let start = 0;
+          for (let j = 1; j < n; j++) {
+            if (j < n - 1 && Math.abs(alpha[j] - alpha[start]) < 0.025) continue;
+            const a = (alpha[start] + alpha[j]) / 2;
+            spans.push([ps.slice(start, j + 1), a]);
+            start = j;
+          }
+          if (spans.length > 1) out += '<g stroke-linecap="butt">';
+          for (const [points, a] of spans) line(points, "white", w + 1.95, (0.74 * a).toFixed(5));
+          for (const [points, a] of spans) line(points, color, w, (0.97 * a).toFixed(5));
+          if (spans.length > 1) out += "</g>";
+          if (len[n - 1] < 20) continue;
+          for (const t of len[n - 1] > 630
+            ? [0.16, 0.5, 0.84]
+            : len[n - 1] > 285
+              ? [0.26, 0.76]
+              : [0.52]) {
+            const j = Math.max(
+              1,
+              len.findIndex((q) => q >= len[n - 1] * t),
+            );
+            mark(ps[j - 1], ps[j], color, part.back ? 13 : 11, alpha[j].toFixed(5));
+          }
+        }
+      }
+      for (const [e, col, w] of front) line(e, col, w, 0.88);
+      out += "</g>";
+      const tri = [91, 711];
+      for (let i = 0; i < 3; i++) {
+        const dx = axisX[i],
+          dy = axisY[i];
+        if (Math.hypot(dx, dy) < 0.14) continue;
+        const tip = [tri[0] + 49 * dx, tri[1] + 49 * dy];
+        line([tri, tip], ink, 1.65);
+        mark(tri, tip, ink, 8);
+        text(tip[0] + dx * 17, tip[1] + dy * 17 + 5, "xyz"[i], 17, ink, 500, "middle");
+      }
+      line(
+        [
+          [44, 798],
+          [1236, 798],
+        ],
+        "#d5e1e7",
+        1.2,
+      );
+      if (lines) {
+        line(
+          [
+            [50, 835],
+            [100, 835],
+          ],
+          navy,
+          3,
+        );
+        mark([60, 835], [84, 835], navy, 13);
+        text(117, 842, "Вперёд (uₓ > 0)", 21);
+        line(
+          [
+            [295, 835],
+            [345, 835],
+          ],
+          hot,
+          3.2,
+        );
+        mark([331, 835], [311, 835], hot, 13);
+        text(362, 842, "Назад (uₓ &lt; 0)", 21);
+      }
+      if (cloud) {
+        for (let j = 0; j < 10; j++)
+          out +=
+            '<circle cx="' +
+            (535 + (j % 5) * 8) +
+            '" cy="' +
+            (830 + Math.floor(j / 5) * 9) +
+            '" r="3.7" fill="#ed762f" opacity=".73"/>';
+        text(586, 842, "Обратное течение", 20);
+      }
+      if (fade && (cloud || lines)) {
+        text(819, 842, "|u|", 22, muted, 600);
+        [0.003, 0.03, 0.3].forEach((speed, k) => {
+          const x = 862 + 130 * k;
+          line(
+            [
+              [x, 835],
+              [x + 42, 835],
+            ],
+            navy,
+            9,
+            intensity(speed),
+          );
+          text(x + 56, 842, timeText(speed), 20);
+        });
+      } else if (lines || cloud) {
+        text(1235, 842, "Постоянная яркость", 20, muted, 400, "end");
+      }
+      return out + "</svg>";
+    }
+    // UI controls
+    const $ = (id) => document.getElementById(id);
+    const grids = Object.keys(series);
+    const gridButtons = new Map();
+    let r, times, i, last;
+    let view = "full",
+      zoom = 1,
+      timer = null,
+      drag = null;
+    let [yaw, elev] = angles[view];
+
+    function selectGrid(resolution) {
+      stop();
+      const previousTime = times ? times[i] : 2;
+      r = resolution;
+      times = series[r].frames.map((frame) => frame.t);
+      last = times.length - 1;
+      i = times.reduce(
+        (best, t, k) =>
+          Math.abs(t - previousTime) < Math.abs(times[best] - previousTime) ? k : best,
+        0,
+      );
+
+      $("time").max = last;
+      $("time").disabled = $("play").disabled = $("speed").disabled = last === 0;
+      $("moment").replaceChildren();
+      for (const [k, t] of times.entries()) {
+        $("moment").add(new Option("t = " + timeText(t), k));
+      }
+      $("cadence").textContent =
+        last === 0 ? "" : "Шкала времени по сохранённым кадрам. Интервалы могут различаться.";
+      $("jump").replaceChildren();
+      const count = Math.min(8, last);
+      for (let j = 0; j <= count && count > 0; j++) {
+        const k = Math.round((j * last) / count);
+        const button = document.createElement("button");
+        button.textContent = "t = " + timeText(times[k]);
+        button.value = k;
+        button.onclick = () => seek(k);
+        $("jump").append(button);
+      }
+      for (const [grid, button] of gridButtons) {
+        button.setAttribute("aria-pressed", grid === r);
+      }
+      draw();
+    }
+
+    function draw() {
+      const frame = series[r].frames[i];
+      const fade = $("fade").checked;
+      $("view").innerHTML = render(
+        r,
+        i,
+        view,
+        yaw,
+        elev,
+        $("cloud").checked,
+        $("lines").checked,
+        zoom,
+        fade,
+      );
+      $("explain").textContent = fade
+        ? "Чем медленнее газ, тем бледнее линии, стрелки и точки. Шкала одинакова для всех кадров. При |u| = 0,03 яркость уменьшается вдвое."
+        : "Яркость постоянна. Стрелки показывают направление течения даже при очень малой скорости.";
+      $("time").value = $("moment").value = i;
+      $("time").setAttribute("aria-valuetext", "t = " + timeText(frame.t));
+      $("value").textContent = i + 1 + " / " + times.length;
+      $("prev").disabled = i === 0;
+      $("next").disabled = i === last;
+      for (const key of ["mean", "corner_n", "corner", "peak"]) {
+        $(key).textContent = numberText(frame[key]);
+      }
+      for (const button of $("jump").children) {
+        button.setAttribute("aria-pressed", Number(button.value) === i);
+      }
+      for (const id of Object.keys(angles)) $(id).setAttribute("aria-pressed", id === view);
+    }
+
+    function setView(name) {
+      view = name;
+      [yaw, elev] = angles[view];
+      zoom = 1;
+      draw();
+    }
+
+    function stop() {
+      clearInterval(timer);
+      timer = null;
+      $("play").textContent = "Пуск";
+    }
+
+    function play() {
+      if (i === last) seek(0);
+      $("play").textContent = "Пауза";
+      timer = setInterval(
+        () => {
+          i++;
+          draw();
+          if (i === last) stop();
+        },
+        Number($("speed").value),
+      );
+    }
+
+    function seek(k) {
+      stop();
+      i = Math.min(last, Math.max(0, k));
+      draw();
+    }
+
+    $("grids").hidden = grids.length === 1;
+    for (const grid of grids) {
+      const button = document.createElement("button");
+      button.textContent = "W/" + grid;
+      button.onclick = () => selectGrid(grid);
+      $("grids").append(button);
+      gridButtons.set(grid, button);
+    }
+    for (const id of Object.keys(angles)) $(id).onclick = () => setView(id);
+    for (const id of ["cloud", "lines", "fade"]) $(id).onchange = draw;
+    $("reset").onclick = () => setView(view);
+    $("play").onclick = () => (timer === null ? play() : stop());
+    $("speed").onchange = () => {
+      if (timer !== null) {
+        stop();
+        play();
+      }
+    };
+    $("time").oninput = () => seek(+$("time").value);
+    $("moment").onchange = () => seek(+$("moment").value);
+    $("prev").onclick = () => seek(i - 1);
+    $("next").onclick = () => seek(i + 1);
+
+    const stage = $("view");
+    function rotate(x, y) {
+      yaw += x;
+      elev = Math.max(-86, Math.min(86, elev + y));
+      draw();
+    }
+    stage.onpointerdown = (e) => {
+      stage.setPointerCapture(e.pointerId);
+      drag = [e.clientX, e.clientY];
+    };
+    stage.onpointermove = (e) => {
+      if (!drag) return;
+      rotate((e.clientX - drag[0]) * 0.43, (e.clientY - drag[1]) * 0.43);
+      drag = [e.clientX, e.clientY];
+    };
+    stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = () => (drag = null);
+    stage.onwheel = (e) => {
+      e.preventDefault();
+      zoom = Math.max(0.6, Math.min(2.4, zoom * Math.exp(-0.001 * e.deltaY)));
+      draw();
+    };
+    stage.onkeydown = (e) => {
+      const step = { ArrowUp: [0, 5], ArrowDown: [0, -5], ArrowLeft: [-5, 0], ArrowRight: [5, 0] }[
+        e.key
+      ];
+      if (step) {
+        e.preventDefault();
+        rotate(...step);
+      }
+    };
+    $("save").onclick = () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml" });
+      const url = URL.createObjectURL(blob);
+      $("save").href = url;
+      $("save").download = "flow_W" + r + "_t" + times[i] + ".svg";
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    };
+    selectGrid(grids.at(-1));
+  </script>
+</html>

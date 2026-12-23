@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Встречные потоки частиц у стенки FG</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f2f6f8;
+      font:
+        15px/1.45 system-ui,
+        sans-serif;
+      color: #16354c;
+    }
+    main {
+      margin: 1vh auto;
+      background: white;
+      padding: 14px 20px;
+      max-width: 1550px;
+    }
+    nav,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    nav,
+    footer {
+      justify-content: space-between;
+    }
+    nav {
+      border-bottom: 1px solid #d8e5ec;
+      padding-bottom: 12px;
+    }
+    button,
+    a,
+    select {
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+      border: 1px solid #c2d6e1;
+      border-radius: 6px;
+      background: white;
+      padding: 7px 12px;
+      text-decoration: none;
+    }
+    button:hover,
+    a:hover {
+      background: #e8f4f9;
+    }
+    button[aria-pressed="true"],
+    #play {
+      background: #134763;
+      color: white;
+      border-color: #134763;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    #scene {
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    #scene:active {
+      cursor: grabbing;
+    }
+    svg {
+      width: 100%;
+      height: auto;
+      max-height: 73vh;
+      display: block;
+    }
+    footer {
+      padding: 14px 0;
+      border-top: 1px solid #d8e5ec;
+    }
+    input[type="range"] {
+      flex: 1;
+      min-width: 180px;
+      accent-color: #124663;
+    }
+    select {
+      font-variant-numeric: tabular-nums;
+      min-width: 110px;
+    }
+    #play {
+      width: 94px;
+    }
+    p {
+      margin: 5px 0;
+      color: #456579;
+      font-size: 14px;
+    }
+    @media (max-width: 800px) {
+      main {
+        padding: 8px;
+      }
+      button,
+      select,
+      a {
+        padding: 5px 8px;
+      }
+      body {
+        font-size: 13px;
+      }
+      input[type="range"] {
+        flex-basis: 100%;
+      }
+    }
+  </style>
+  <main>
+    <nav>
+      <div id="tabs" class="row">
+        <button id="all">Сравнить</button><button id="pair">Вместе</button>
+        <button id="plus">К FG</button><button id="minus">От FG</button
+        ><button id="net">Сумма</button>
+      </div>
+      <div class="row">
+        <button id="reset">Исходный ракурс</button><button id="side">Сбоку</button
+        ><a id="save" download>Сохранить SVG</a>
+      </div>
+    </nav>
+    <div
+      id="scene"
+      tabindex="0"
+      aria-label="Перетащите мышью или нажмите стрелки для поворота"
+    ></div>
+    <footer>
+      <button id="play">Пуск</button><button id="start">В начало</button>
+      <input type="range" id="time" min="0" aria-label="Время" />
+      <div class="row">
+        <button id="prev" aria-label="Предыдущий кадр">‹</button>
+        <select id="pick" aria-label="Выбрать время"></select
+        ><button id="next" aria-label="Следующий кадр">›</button>
+      </div>
+    </footer>
+    <p>
+      Мышью можно вращать все три ракурса одновременно. Чем ярче линия, тем больше модуль потока
+      частиц. Шкала одна для всех кадров.
+    </p>
+    <p>
+      Линии показывают направления потоков в выбранный момент. При диффузном отражении направление
+      отдельной молекулы после удара случайно. Знак vₓ разделяет частицы по направлению движения.
+    </p>
+  </main>
+  <script>
+    const frames = __FRAMES__;
+    const blue = "#0069a4",
+      orange = "#cf5012",
+      ink = "#123247",
+      muted = "#456579";
+    const dot = (p, a) => p[0] * a[0] + p[1] * a[1] + p[2] * a[2];
+    const dec = (n) => String(n).replace(".", ",");
+    const num = (n) => {
+      if (Math.abs(n) < 1e-14) return "0";
+      const v = Math.abs(n);
+      const s =
+        v >= 0.00001
+          ? v.toFixed(6)
+          : v
+              .toExponential(2)
+              .replace("e-", " × 10⁻")
+              .replace(/⁻(\d+)/, (_, e) => "⁻" + [...e].map((k) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[+k]).join(""));
+      return (n > 0 ? "+" : "−") + dec(s);
+    };
+    const initial = [-26, 14];
+    function render(index, mode = "all", yaw = initial[0], elev = initial[1]) {
+      const f = frames[index],
+        cols = mode === "all" ? ["plus", "minus", "net"] : [mode];
+      const multi = cols.length === 3,
+        W = multi ? 1740 : 1120,
+        H = multi ? 880 : 940;
+      const a = (yaw * Math.PI) / 180,
+        b = (elev * Math.PI) / 180,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        h = Math.cos(b),
+        v = Math.sin(b);
+      const X = [c, s, 0],
+        Y = [s * v, -c * v, -h],
+        eye = [s * h, -c * h, v];
+      const square = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ],
+        q = 3 / 16;
+      const oct = [
+        [-q, -0.5],
+        [q, -0.5],
+        [0.5, -q],
+        [0.5, q],
+        [q, 0.5],
+        [-q, 0.5],
+        [-0.5, q],
+        [-0.5, -q],
+      ];
+      const ring = (x, pts = square) => pts.map(([y, z]) => [x, y, z]);
+      const hull = [...ring(1), ...ring(2.5)];
+      const span = (axis) =>
+        Math.max(...hull.map((p) => dot(p, axis))) - Math.min(...hull.map((p) => dot(p, axis)));
+      const scale = Math.min((multi ? 461 : 860) / span(X), (multi ? 453 : 530) / span(Y));
+      const xy = (p) => p.map((x) => x.toFixed(2)).join(",");
+      const path = (pts) => pts.map(xy).join(" ");
+      let out =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+        W +
+        '" height="' +
+        H +
+        '" viewBox="0 0 ' +
+        W +
+        " " +
+        H +
+        '" font-family="Arial,Helvetica,sans-serif" stroke-linecap="round" stroke-linejoin="round"><rect width="100%" height="100%" fill="white"/>';
+      function text(x, y, t, size = 22, color = ink, weight = 400, anchor = "start") {
+        out +=
+          '<text x="' +
+          x +
+          '" y="' +
+          y +
+          '" fill="' +
+          color +
+          '" font-size="' +
+          size +
+          '" font-weight="' +
+          weight +
+          '" text-anchor="' +
+          anchor +
+          '">' +
+          t +
+          "</text>";
+      }
+      function line(pts, color, width, alpha = 1, dash = "") {
+        out +=
+          '<polyline points="' +
+          path(pts) +
+          '" fill="none" stroke="' +
+          color +
+          '" stroke-width="' +
+          width +
+          '" opacity="' +
+          alpha +
+          '" stroke-dasharray="' +
+          (dash || "none") +
+          '"/>';
+      }
+      function fill(pts, color, alpha) {
+        out += '<polygon points="' + path(pts) + '" fill="' + color + '" opacity="' + alpha + '"/>';
+      }
+      function arrow(p, t, color, alpha) {
+        const dx = t[0] - p[0],
+          dy = t[1] - p[1],
+          dist = Math.hypot(dx, dy);
+        if (dist < 0.1) return;
+        const x = (dx / dist) * (multi ? 13 : 16),
+          y = (dy / dist) * (multi ? 13 : 16);
+        fill(
+          [
+            [t[0] + 0.57 * x, t[1] + 0.57 * y],
+            [t[0] - 0.65 * x + 0.45 * y, t[1] - 0.65 * y - 0.45 * x],
+            [t[0] - 0.65 * x - 0.45 * y, t[1] - 0.65 * y + 0.45 * x],
+          ],
+          color,
+          alpha,
+        );
+      }
+      text(42, 53, "Потоки частиц в правом резервуаре", multi ? 38 : 33, ink, 700);
+      text(W - 42, 53, "t = " + dec(f.t), 34, ink, 700, "end");
+      text(43, 94, "Шаг W/__RESOLUTION__     ·     __NODES__³ скоростей", 23, muted);
+      text(W - 42, 94, "FG — торцевая стенка", 23, muted, 400, "end");
+      line(
+        [
+          [42, 116],
+          [W - 42, 116],
+        ],
+        "#d7e3eb",
+        1.5,
+      );
+      const labels = {
+        plus: "К стенке FG    (vₓ > 0)",
+        minus: "От стенки FG    (vₓ &lt; 0)",
+        net: "Сумма    J = n u",
+        pair: "Встречные потоки",
+      };
+      for (let k = 0; k < cols.length; k++) {
+        const field = cols[k],
+          cx = ((k + 0.5) * W) / cols.length,
+          cy = multi ? 415 : 454;
+        const P = (p) => [
+          cx + scale * (dot(p, X) - 1.75 * X[0]),
+          cy + scale * (dot(p, Y) - 1.75 * Y[0]),
+        ];
+        text(
+          cx,
+          161,
+          labels[field],
+          28,
+          field === "plus" ? blue : field === "minus" ? orange : ink,
+          700,
+          "middle",
+        );
+        const left = ring(1).map(P),
+          right = ring(2.5).map(P),
+          hole = ring(1, oct).map(P);
+        for (let i = 0; i < 4; i++) {
+          const j = (i + 1) % 4;
+          if (
+            square[i].map((e, b) => e + square[j][b]).reduce((n, e, b) => n + e * eye[b + 1], 0) < 0
+          )
+            fill([left[i], left[j], right[j], right[i]], "#edf4f8", 0.85);
+        }
+        out +=
+          '<path d="M' +
+          path(left) +
+          "Z M" +
+          path(hole) +
+          'Z" fill-rule="evenodd" fill="#b4d2e1" opacity=".42"/>';
+        fill(right, "#b1c8d7", 0.23);
+        for (let i = 0; i < 4; i++) line([left[i], right[i]], "#7192a5", 1.45, 0.86);
+        line([...left, left[0]], "#64879a", 1.6);
+        line([...hole, hole[0]], "#007665", 2.6);
+        const families = field === "pair" ? ["plus", "minus"] : [field],
+          all = [];
+        for (const family of families) {
+          const lines = f[family];
+          for (const pts of lines)
+            for (const sy of [-1, 1])
+              for (const sz of [-1, 1]) {
+                const points = pts.map((p) => [p[0], sy * p[1], sz * p[2], p[3], p[4]]);
+                all.push({
+                  points,
+                  family,
+                  depth: points.reduce((acc, p) => acc + dot(p, eye), 0) / pts.length,
+                });
+              }
+        }
+        all.sort((m, n) => m.depth - n.depth);
+        for (const { points, family } of all) {
+          const ps = points.map(P),
+            len = [0];
+          for (let j = 1; j < ps.length; j++)
+            len.push(len[j - 1] + Math.hypot(ps[j][0] - ps[j - 1][0], ps[j][1] - ps[j - 1][1]));
+          const color = (j) =>
+            (family === "net" ? points[j][4] < 0 : family === "minus") ? orange : blue;
+          const opacity = (j) => points[j][3] / (points[j][3] + 0.006);
+          let start = 0;
+          out += '<g stroke-linecap="butt">';
+          for (let j = 1; j < ps.length; j++) {
+            if (
+              j < ps.length - 1 &&
+              color(start) === color(j) &&
+              Math.abs(opacity(j) - opacity(start)) < 0.035
+            )
+              continue;
+            const level = ((opacity(start) + opacity(j)) / 2).toFixed(4);
+            if (level > 0.001)
+              line(ps.slice(start, j + 1), color(start), multi ? 2.65 : 3.2, level);
+            start = j;
+          }
+          out += "</g>";
+          const length = len[len.length - 1];
+          if (length < 20) continue;
+          for (const fraction of length > 245 ? [0.31, 0.72] : [0.54]) {
+            const j = Math.max(
+              1,
+              len.findIndex((l) => l >= fraction * length),
+            );
+            arrow(ps[j - 1], ps[j], color(j), opacity(j));
+          }
+        }
+        line([...right, right[0]], "#385367", 2.2, 0.92);
+        const edge = P([2.5, s >= 0 ? 1 : -1, 0]);
+        text(
+          edge[0] + (c >= 0 ? 10 : -10),
+          edge[1] + 7,
+          "FG",
+          20,
+          ink,
+          700,
+          c >= 0 ? "start" : "end",
+        );
+      }
+      const y = H - 205;
+      line(
+        [
+          [42, y],
+          [W - 42, y],
+        ],
+        "#d7e3eb",
+        1.5,
+      );
+      const colsX = [W * 0.51, W * 0.71, W * 0.91];
+      ["К FG", "От FG", "Сумма"].forEach((name, j) =>
+        text(colsX[j], y + 36, name, 23, [blue, orange, ink][j], 700, "middle"),
+      );
+      for (const [n, values] of [f.wall, f.corner].entries()) {
+        const yy = y + 78 + n * 39;
+        text(43, yy, n === 0 ? "Средний Jₓ на FG" : "Jₓ в углу у перегородки", 23, ink, 500);
+        [...values, values[0] + values[1]].forEach((value, j) =>
+          text(colsX[j], yy, num(value), 24, [blue, orange, ink][j], 500, "middle"),
+        );
+      }
+      line(
+        [
+          [42, H - 65],
+          [W - 42, H - 65],
+        ],
+        "#d7e3eb",
+        1.5,
+      );
+      text(
+        42,
+        H - 25,
+        "Синим показан поток к FG, оранжевым — в обратную сторону. Зелёный контур — выход канала.",
+        multi ? 23 : 20,
+        muted,
+      );
+      return out + "</svg>";
+    }
+    // Controls
+    const $ = (id) => document.getElementById(id);
+    let index = Math.max(
+        0,
+        frames.findIndex((f) => f.t === 2),
+      ),
+      mode = "all",
+      yaw = initial[0],
+      elev = initial[1],
+      timer = null,
+      drag = null;
+    const modes = ["all", "pair", "plus", "minus", "net"],
+      last = frames.length - 1,
+      scene = $("scene");
+    $("time").max = last;
+    $("pick").innerHTML = frames
+      .map((f, k) => '<option value="' + k + '">t = ' + dec(f.t) + "</option>")
+      .join("");
+    function draw() {
+      scene.innerHTML = render(index, mode, yaw, elev);
+      $("time").value = index;
+      $("pick").value = index;
+      $("prev").disabled = index === 0;
+      $("next").disabled = index === last;
+      for (const k of modes) $(k).setAttribute("aria-pressed", String(k === mode));
+    }
+    function stop() {
+      clearInterval(timer);
+      timer = null;
+      $("play").textContent = "Пуск";
+    }
+    function seek(i) {
+      stop();
+      index = Math.min(last, Math.max(0, i));
+      draw();
+    }
+    $("time").oninput = () => seek(+$("time").value);
+    $("pick").onchange = () => seek(+$("pick").value);
+    $("prev").onclick = () => seek(index - 1);
+    $("next").onclick = () => seek(index + 1);
+    $("start").onclick = () => seek(0);
+    $("play").onclick = () => {
+      if (timer !== null) return stop();
+      if (index === last) seek(0);
+      $("play").textContent = "Пауза";
+      timer = setInterval(() => {
+        index++;
+        draw();
+        if (index === last) stop();
+      }, 420);
+    };
+    for (const k of modes)
+      $(k).onclick = () => {
+        mode = k;
+        draw();
+      };
+    $("reset").onclick = () => {
+      [yaw, elev] = initial;
+      draw();
+    };
+    $("side").onclick = () => {
+      yaw = elev = 0;
+      draw();
+    };
+    function rotate(dx, dy) {
+      yaw += dx;
+      elev = Math.max(-80, Math.min(80, elev + dy));
+      draw();
+    }
+    scene.onpointerdown = (e) => {
+      scene.setPointerCapture(e.pointerId);
+      drag = [e.clientX, e.clientY];
+    };
+    scene.onpointermove = (e) => {
+      if (drag) {
+        rotate((e.clientX - drag[0]) * 0.42, (e.clientY - drag[1]) * 0.42);
+        drag = [e.clientX, e.clientY];
+      }
+    };
+    scene.onpointerup = scene.onpointercancel = scene.onlostpointercapture = () => (drag = null);
+    scene.onkeydown = (e) => {
+      const d = { ArrowUp: [0, 4], ArrowDown: [0, -4], ArrowRight: [4, 0], ArrowLeft: [-4, 0] }[
+        e.key
+      ];
+      if (d) {
+        e.preventDefault();
+        rotate(...d);
+      }
+    };
+    $("save").onclick = () => {
+      const url = URL.createObjectURL(new Blob([scene.innerHTML], { type: "image/svg+xml" }));
+      $("save").href = url;
+      $("save").download = "flux_" + mode + "_t" + frames[index].t + ".svg";
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+    };
+    draw();
+  </script>
+</html>
