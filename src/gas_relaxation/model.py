@@ -79,6 +79,12 @@ class Distribution:
         values *= species.concentration / (values.sum() * grid.cell_volume)
         return cls(species, grid, values)
 
+    def validate_reference(self) -> None:
+        """Check that this distribution can be used as the divisor in g = f / M."""
+        m = self.values
+        if m.shape != (len(self.grid.points),) or not np.isfinite(m).all() or np.any(m <= 0):
+            raise ValueError("Expected a finite, positive reference at every momentum node.")
+
 
 @dataclass(slots=True)
 class SpatialDistribution:
@@ -93,10 +99,8 @@ class SpatialDistribution:
     g: Floats
 
     def __post_init__(self) -> None:
+        self.reference.validate_reference()
         size = len(self.reference.grid.points)
-        m = self.reference.values
-        if m.shape != (size,) or not np.isfinite(m).all() or np.any(m <= 0):
-            raise ValueError("Expected a finite, positive reference at every momentum node.")
         if self.g.shape != (len(self.mesh.volumes), size) or self.g.dtype != np.float64:
             raise ValueError("Expected a float64 array with one row per cell and column per node.")
         if not self.g.flags.writeable:

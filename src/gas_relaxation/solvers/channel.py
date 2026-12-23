@@ -94,7 +94,12 @@ class FreeMolecularTransport:
     def _step_count(self, interval: float) -> int:
         if not np.isfinite(interval) or interval <= 0:
             raise ValueError("Interval must be finite and positive.")
-        return ceil(interval / self.dt_limit)
+        steps = max(1, ceil(interval / self.dt_limit))
+        # Division can round down to an integer even though the step computed
+        # from that integer exceeds the CFL limit by one representable value.
+        if interval / steps > self.dt_limit:
+            steps += 1
+        return steps
 
     def time_step(self, interval: float = 0.05) -> float:
         """Largest uniform CFL-safe step that divides the output interval."""
@@ -151,6 +156,7 @@ class SymmetricChannel:
     def __init__(self, solver: FreeMolecularTransport, dt: float, *, right_density: float = 0.0):
         if not 0 < dt <= solver.dt_limit:
             raise ValueError("Invalid step for the selected CFL.")
+        solver.reference.validate_reference()
         self.solver = solver
         self.dt = dt
         self.right_density = right_density
