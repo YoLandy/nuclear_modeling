@@ -29,6 +29,7 @@ def project_pairs(
     *,
     inside_cutoff: NDArray[np.bool_] | None = None,
 ) -> PairProjection:
+    batch.validate(len(grid.points), len(grid.points))
     if inside_cutoff is None:
         inside_cutoff = cutoff_mask(grid)
     return PairProjection(
@@ -142,7 +143,14 @@ def advance_self(
     ia, ib = batch.incoming_a, batch.incoming_b
     nodes, weights = projection.nodes, projection.upper_weight
     rates = _self_rates(
-        state.values, ia, ib, nodes, weights, projection.valid, state.grid.points, state.species.mass
+        state.values,
+        ia,
+        ib,
+        nodes,
+        weights,
+        projection.valid,
+        state.grid.points,
+        state.species.mass,
     )
     amounts = rates * (scale / state.grid.cell_volume)
     if not np.isfinite(amounts).all():

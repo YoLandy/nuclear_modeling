@@ -1,8 +1,16 @@
 import numpy as np
+import pytest
 
-from gas_relaxation.collisions import elastic_momenta
-from gas_relaxation.collisions.cross import apply_transfers
+from gas_relaxation import Distribution, SimulationConfig
+from gas_relaxation.collisions import (
+    CollisionBatch,
+    elastic_momenta,
+    sample_collisions,
+    sampleable_nodes,
+)
+from gas_relaxation.collisions.cross import advance, apply_transfers
 from gas_relaxation.collisions.projection import project
+from gas_relaxation.collisions.self import advance_self
 from gas_relaxation.grids.momentum import GridSpec, MomentumGrid
 
 
@@ -75,3 +83,41 @@ def test_scatter_checks_net_change_when_incoming_node_is_in_stencil():
     )
     np.testing.assert_array_equal(a, before_a)
     np.testing.assert_array_equal(b, before_b)
+
+
+def test_mismatched_collision_batch_is_rejected_before_either_gas_changes():
+    config = SimulationConfig()
+    a = Distribution.maxwellian(config.species_a)
+    b = Distribution.maxwellian(config.species_b)
+    batch = sample_collisions(
+        a, b, sampleable_nodes(a), sampleable_nodes(b), 1000, np.random.default_rng(81)
+    )
+    before_a, before_b = a.values.copy(), b.values.copy()
+    # A single mask entry can broadcast against two rows and pair unrelated momenta.
+    malformed = CollisionBatch(
+        batch.incoming_a[:1], batch.incoming_b[:1], batch.outgoing_a[:1], batch.outgoing_b[[1, 0]]
+    )
+    with pytest.raises(ValueError, match="CollisionBatch"):
+        advance(a, b, malformed, 1e-3)
+    np.testing.assert_array_equal(a.values, before_a)
+    np.testing.assert_array_equal(b.values, before_b)
+
+
+@pytest.mark.parametrize("indices", [np.array([], dtype=int), np.array([-1]), np.array([0.5])])
+def test_self_collisions_reject_invalid_second_index_array(indices):
+    state = Distribution.maxwellian(SimulationConfig().species_a)
+    p = state.grid.points[:1]
+    batch = CollisionBatch(np.array([0]), indices, p, p)
+    with pytest.raises(ValueError, match="CollisionBatch"):
+        advance_self(state, batch, 1e-3)
+
+
+def test_empty_collision_batch_is_a_no_op():
+    config = SimulationConfig()
+    a = Distribution.maxwellian(config.species_a)
+    b = Distribution.maxwellian(config.species_b)
+    indices = np.empty(0, dtype=np.int64)
+    p = np.empty((0, 3))
+    batch = CollisionBatch(indices, indices, p, p)
+    assert advance(a, b, batch, 1e-3) == 0
+    assert advance_self(a, batch, 1e-3) == 0

@@ -19,6 +19,24 @@ class CollisionBatch:
     outgoing_a: Floats
     outgoing_b: Floats
 
+    def validate(self, size_a: int, size_b: int) -> None:
+        """Check row alignment and grid indices before entering unchecked kernels."""
+        n = self.incoming_a.size
+        if (
+            self.incoming_a.shape != (n,)
+            or self.incoming_b.shape != (n,)
+            or self.outgoing_a.shape != (n, 3)
+            or self.outgoing_b.shape != (n, 3)
+        ):
+            raise ValueError(
+                "CollisionBatch expects (n,) indices and (n, 3) momenta for both gases."
+            )
+        for indices, size in ((self.incoming_a, size_a), (self.incoming_b, size_b)):
+            if indices.dtype.kind not in "iu":
+                raise ValueError("CollisionBatch indices must be integers.")
+            if n and (indices.min() < 0 or indices.max() >= size):
+                raise ValueError("CollisionBatch index outside its momentum grid.")
+
 
 def sampleable_nodes(state: Distribution) -> Indices:
     points = state.grid.points

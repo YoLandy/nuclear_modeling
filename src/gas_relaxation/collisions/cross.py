@@ -9,6 +9,7 @@ from .sampling import CollisionBatch
 
 
 def advance(a: Distribution, b: Distribution, batch: CollisionBatch, scale: float) -> int:
+    batch.validate(len(a.grid.points), len(b.grid.points))
     projection_a = project(a.grid, batch.outgoing_a)
     projection_b = project(b.grid, batch.outgoing_b)
     valid = projection_a.valid & projection_b.valid
