@@ -76,14 +76,22 @@ def solve_periodic_transport(
 
     thermal = Distribution.maxwellian(species)
     grid = thermal.grid
-    vx = grid.points[:, 0] / species.mass
+    # All transverse momenta of a given p_x have the same velocity along x.
+    # Both upwind and minmod commute with multiplication by a nonnegative
+    # constant. Evolve one spatial profile per p_x, keeping M(p) separate.
+    px = grid.spec.shape[0]
+    thermal_by_x = thermal.values.reshape(px, -1)
+    weight = thermal_by_x.sum(axis=1) * grid.cell_volume
+    smallest = thermal_by_x.min(axis=1)
+    largest = thermal_by_x.max(axis=1)
+    vx = grid.points[:, 0].reshape(px, -1)[:, 0] / species.mass
     dx = length / len(scales)
     x = (np.arange(len(scales)) + 0.5) * dx
     speed = float(np.max(np.abs(vx)))
     if not np.isfinite(vx).all() or dx <= 0:
         raise ValueError("Velocity and spatial spacing must be finite and representable.")
 
-    values = scales[:, None] * thermal.values[None, :]
+    values = np.broadcast_to(scales[:, None], (len(scales), px)).copy()
     scratch = np.empty_like(values)
     snapshots = []
     previous_time = 0.0
@@ -95,8 +103,11 @@ def solve_periodic_transport(
             # Clamp only the possible rounding overshoot at CFL = 1.
             courant = np.clip(vx * ((interval / steps) / dx), -1.0, 1.0)
             values, scratch = advance(values, scratch, courant, steps)
-        density = values.sum(axis=1) * grid.cell_volume
-        total = moments(Distribution(species, grid, values.sum(axis=0) * dx))
+        density = values @ weight
+        integrated = (values.sum(axis=0) * dx)[:, None] * thermal_by_x
+        total = moments(Distribution(species, grid, integrated.ravel()))
+        low = values.min(axis=0)
+        minimum = np.min(low * np.where(low < 0, largest, smallest))
         snapshots.append(
             TransportSnapshot(
                 time=float(time),
@@ -104,9 +115,10 @@ def solve_periodic_transport(
                 particle_number=total.concentration,
                 momentum=total.momentum,
                 energy=total.energy,
-                minimum_distribution=float(values.min()),
+                minimum_distribution=float(minimum),
             )
         )
         previous_time = time
 
-    return PeriodicTransportResult(x, dx, grid, values, tuple(snapshots))
+    final = (values[:, :, None] * thermal_by_x).reshape(len(scales), -1)
+    return PeriodicTransportResult(x, dx, grid, final, tuple(snapshots))

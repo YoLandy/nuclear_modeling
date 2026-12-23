@@ -116,3 +116,25 @@ def test_single_step_matches_exact_cell_averages_at_periodic_jump(scheme):
 def test_rejects_invalid_cfl(cfl):
     with pytest.raises(ValueError, match="cfl"):
         solve_periodic_transport(GAS, [1, 1], length=1, times=[0], cfl=cfl)
+
+
+@pytest.mark.parametrize("scheme,advance", [("upwind", advance_upwind), ("tvd", advance_tvd)])
+def test_reduced_profiles_match_full_phase_space(scheme, advance):
+    species = Species(1.25, 0.62, 1.1, 0.4, GridSpec((9, 5, 7), 4.0), symmetric_peaks=True)
+    thermal = Distribution.maxwellian(species)
+    grid = thermal.grid
+    scales = np.random.default_rng(97).uniform(0.0, 1.5, 25)
+    scales[8:14] = 0
+    values = scales[:, None] * thermal.values
+    vx = grid.points[:, 0] / species.mass
+    dt = 0.7 / np.max(np.abs(vx))  # dx=1, one CFL-safe step per interval
+    result = solve_periodic_transport(
+        species, scales, length=len(scales), times=np.arange(9) * dt, scheme=scheme
+    )
+    for j, snapshot in enumerate(result.snapshots):
+        if j:
+            values, _ = advance(values, np.empty_like(values), vx * dt, 1)
+        density = values.sum(axis=1) * grid.cell_volume
+        np.testing.assert_allclose(snapshot.density, density, atol=2e-14, rtol=0)
+        assert snapshot.minimum_distribution == pytest.approx(values.min(), abs=2e-14, rel=0)
+    np.testing.assert_allclose(result.final_distribution, values, atol=2e-14, rtol=0)
