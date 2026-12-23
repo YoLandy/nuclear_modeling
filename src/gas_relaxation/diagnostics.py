@@ -34,6 +34,11 @@ class ChannelFields:
     temperature: Floats
 
 
+def particle_number(volumes: Floats, density: Floats) -> float:
+    """Sum contiguous cell contributions even when density is a strided column."""
+    return float(np.sum(volumes * density))
+
+
 def channel_moments(g: Floats, grid: MomentumGrid, weights: Floats) -> ChannelFields:
     """Number density, mean velocity and temperature for m=k_B=1.
 

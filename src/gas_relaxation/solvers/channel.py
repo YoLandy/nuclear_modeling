@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..diagnostics import ChannelFields, channel_moments
+from ..diagnostics import ChannelFields, channel_moments, particle_number
 from ..grids.channel import ChannelMesh, FaceTag, Zone
 from ..grids.momentum import GridSpec
 from ..model import Distribution, Floats, SpatialDistribution, Species
@@ -312,7 +312,7 @@ def solve_channel(
     fields = ChannelFields(np.empty(shape), np.empty((*shape, 3)), np.empty(shape))
     # In the initial Maxwellian each column of g is the density.
     initial_n = state.g[state.mapping, 0] if isinstance(state, SymmetricChannel) else state.g[:, 0]
-    initial_number = float(mesh.volumes @ initial_n)
+    initial_number = particle_number(mesh.volumes, initial_n)
     g_min, g_max = sorted((1.0, right_density))
     tolerance = 1e-11 * g_max
     regions = [mesh.zones == z for z in (Zone.UPSTREAM, Zone.CHANNEL, Zone.DOWNSTREAM)]
@@ -333,7 +333,7 @@ def solve_channel(
         fields.density[j] = current.density
         fields.velocity[j] = current.velocity
         fields.temperature[j] = current.temperature
-        total = float(mesh.volumes @ current.density)
+        total = particle_number(mesh.volumes, current.density)
         residual = total - initial_number - number_in
         means = [float(np.average(current.density[r], weights=mesh.volumes[r])) for r in regions]
         low, high = float(state.g.min()), float(state.g.max())

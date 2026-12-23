@@ -267,6 +267,19 @@ def test_first_step_across_partition(solver):
     assert not g[mesh.centers[:, 0] > 0.5 + 1 / mesh.resolution].any()
 
 
+@pytest.mark.parametrize("symmetric", [False, True])
+def test_initial_balance_includes_dilute_half(solver, symmetric):
+    dt = solver.time_step()
+    result = solve_channel(
+        solver, duration=dt, interval=dt, right_density=1e-7, symmetric=symmetric
+    )
+    initial = result.balance[0]
+    half_volume = solver.mesh.volumes.sum() / 2
+    expected = half_volume * (1 + 1e-7)
+    assert initial.particles == pytest.approx(expected, rel=0, abs=1e-15)
+    assert abs(initial.residual) < 1e-15
+
+
 def test_channel_result_tracks_every_saved_time(solver):
     records = []
     result = solve_channel(
@@ -282,7 +295,7 @@ def test_channel_result_tracks_every_saved_time(solver):
             steps += count
         assert sample.t == result.times[i]
         assert sample.steps == steps
-        assert abs(sample.residual) < 1e-12
+        assert abs(sample.residual) < 1e-14
         expected = solver.fields(g)
         for key in ("density", "velocity", "temperature"):
             np.testing.assert_array_equal(getattr(result.fields, key)[i], getattr(expected, key))
