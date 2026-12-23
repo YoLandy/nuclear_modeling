@@ -94,7 +94,12 @@ class FreeMolecularTransport:
     def _step_count(self, interval: float) -> int:
         if not np.isfinite(interval) or interval <= 0:
             raise ValueError("Interval must be finite and positive.")
-        return ceil(interval / self.dt_limit)
+        steps = max(1, ceil(interval / self.dt_limit))
+        # Division can round down to an integer even though the step computed
+        # from that integer exceeds the CFL limit by one representable value.
+        if interval / steps > self.dt_limit:
+            steps += 1
+        return steps
 
     def time_step(self, interval: float = 0.05) -> float:
         """Largest uniform CFL-safe step that divides the output interval."""
@@ -151,6 +156,7 @@ class SymmetricChannel:
     def __init__(self, solver: FreeMolecularTransport, dt: float, *, right_density: float = 0.0):
         if not 0 < dt <= solver.dt_limit:
             raise ValueError("Invalid step for the selected CFL.")
+        solver.reference.validate_reference()
         self.solver = solver
         self.dt = dt
         self.right_density = right_density
@@ -291,16 +297,22 @@ def solve_channel(
     interval: float = 0.05,
     right_density: float = 0.0,
     on_sample: Callable[[ChannelBalance], None] | None = None,
+    symmetric: bool = False,
 ) -> ChannelResult:
-    """Advance the full quarter domain and collect fields without performing file I/O."""
+    """Compute all quarter-domain fields, optionally using y/z symmetry in storage."""
     count = interval_count(duration, interval)
     mesh = solver.mesh
-    state = solver.initial_distribution(right_density)
+    steps_per_interval = solver._step_count(interval)
+    if symmetric:
+        state = SymmetricChannel(solver, interval / steps_per_interval, right_density=right_density)
+    else:
+        state = solver.initial_distribution(right_density)
     times = np.arange(count + 1) * interval
     shape = (len(times), len(mesh.volumes))
     fields = ChannelFields(np.empty(shape), np.empty((*shape, 3)), np.empty(shape))
     # In the initial Maxwellian each column of g is the density.
-    initial_number = float(mesh.volumes @ state.g[:, 0])
+    initial_n = state.g[state.mapping, 0] if isinstance(state, SymmetricChannel) else state.g[:, 0]
+    initial_number = float(mesh.volumes @ initial_n)
     g_min, g_max = sorted((1.0, right_density))
     tolerance = 1e-11 * g_max
     regions = [mesh.zones == z for z in (Zone.UPSTREAM, Zone.CHANNEL, Zone.DOWNSTREAM)]
@@ -309,11 +321,15 @@ def solve_channel(
     steps = 0
     for j, t in enumerate(times):
         if j:
-            nsteps, added = solver.advance(state, interval)
+            if isinstance(state, SymmetricChannel):
+                nsteps = steps_per_interval
+                added = state.advance(nsteps)
+            else:
+                nsteps, added = solver.advance(state, interval)
             dt = interval / nsteps
             steps += nsteps
             number_in += added
-        current = solver.fields(state)
+        current = state.fields() if isinstance(state, SymmetricChannel) else solver.fields(state)
         fields.density[j] = current.density
         fields.velocity[j] = current.velocity
         fields.temperature[j] = current.temperature

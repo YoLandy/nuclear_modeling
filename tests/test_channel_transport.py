@@ -296,3 +296,41 @@ def test_invalid_sampling_leaves_previous_output_intact(tmp_path):
     with pytest.raises(ValueError, match="multiple"):
         run(tmp_path, nodes=4, resolution=16, interval=0.05, duration=0.075)
     assert path.read_text() == "previous run"
+
+
+@pytest.mark.parametrize("right_density", [0.0, 1e-7])
+def test_symmetric_output_matches_full_channel(solver, right_density):
+    options = {"duration": 0.3, "interval": 0.1, "right_density": right_density}
+    full = solve_channel(solver, **options)
+    recorded = []
+    reduced = solve_channel(solver, symmetric=True, on_sample=recorded.append, **options)
+    assert recorded == reduced.balance
+    np.testing.assert_array_equal(reduced.times, full.times)
+    np.testing.assert_allclose(reduced.balance, full.balance, atol=1e-12, rtol=0)
+    for name in ("density", "velocity", "temperature"):
+        np.testing.assert_allclose(
+            getattr(reduced.fields, name), getattr(full.fields, name), atol=1e-12, rtol=0
+        )
+
+
+def test_rounded_cfl_step_is_safe_for_both_channel_modes(solver):
+    channel = FreeMolecularTransport(solver.mesh, nodes=4, cutoff=4.0)
+    # The quotient rounds to exactly five, but dividing back exceeds the limit.
+    interval = 5 * channel.dt_limit
+    options = {"duration": interval, "interval": interval, "right_density": 1e-7}
+    reduced = solve_channel(channel, symmetric=True, **options)
+    full = solve_channel(channel, **options)
+    sample = reduced.balance[-1]
+    assert sample.steps == full.balance[-1].steps == 6
+    assert sample.dt == full.balance[-1].dt == channel.time_step(interval)
+    assert sample.dt <= channel.dt_limit
+    assert sample.steps * sample.dt == pytest.approx(interval)
+    np.testing.assert_allclose(reduced.fields.density, full.fields.density, atol=1e-13, rtol=0)
+
+
+@pytest.mark.parametrize("symmetric", [False, True])
+def test_both_channel_modes_reject_underflowed_maxwellian(solver, symmetric):
+    channel = FreeMolecularTransport(solver.mesh, nodes=4, cutoff=40.0)
+    assert channel.reference.values.min() == 0
+    with pytest.raises(ValueError, match="positive reference"):
+        solve_channel(channel, duration=0.001, interval=0.001, symmetric=symmetric)

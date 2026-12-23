@@ -28,6 +28,7 @@ def run(
     duration: float,
     right_density: float = 0.0,
     cutoff: float = 5.0,
+    symmetric: bool = False,
 ):
     if right_density != 0 and output.resolve() == OUTPUT.resolve():
         raise ValueError("Choose a separate --output directory for a nonzero right density.")
@@ -53,6 +54,7 @@ def run(
         interval=interval,
         right_density=right_density,
         on_sample=record,
+        symmetric=symmetric,
     )
 
     output.mkdir(exist_ok=True, parents=True)
@@ -92,6 +94,7 @@ if __name__ == "__main__":
         default=0.0,
         help="Initial density at x/W > 0.5, T=1 (default: vacuum)",
     )
+    parser.add_argument("--symmetric", action="store_true", help="Use y/z symmetry in storage")
     args = parser.parse_args()
     if args.right_density and args.output.resolve() == OUTPUT.resolve():
         parser.error("Specify a separate --output directory when using --right-density.")
