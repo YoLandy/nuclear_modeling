@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.grids.channel import INTERIOR
+from gas_relaxation.grids.channel import FaceTag
 from gas_relaxation.postprocessing.balance import FACES, NAMES, sample, setup
 
 OUTPUT = Path("runs/channel/balance")
@@ -41,7 +41,7 @@ def run(
         raise ArithmeticError("Invalid one-way flux.")
     if not np.allclose(residual, 0, atol=2e-14 * scale):
         raise ArithmeticError("The face fluxes do not account for the density change.")
-    if not np.allclose(rates[:, tags != INTERIOR], 0, atol=2e-14 * scale * resolution / 16):
+    if not np.allclose(rates[:, tags != FaceTag.INTERIOR], 0, atol=2e-14 * scale * resolution / 16):
         raise ArithmeticError("Nonzero net flux through an impermeable boundary.")
     if not np.array_equal(before[1:], after[:-1]):
         raise ArithmeticError("Inconsistent consecutive steps.")

@@ -5,47 +5,50 @@ channel spans 0 <= x <= 1 and the diagonal wall is at y + z = 11/16.
 """
 
 from dataclasses import dataclass
-from itertools import chain
+from enum import IntEnum
 from numbers import Integral
-from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
 
-# Stable integer IDs used in the Gmsh export and in the Numba kernels.
-INTERIOR = 0
-INLET = 1
-PITCH_SYMMETRY = 2
-CENTER_SYMMETRY = 3
-MEMBRANE = 4
-CHANNEL_WALL = 5
-END_WALL = 6
-UPSTREAM = 11
-CHANNEL = 12
-DOWNSTREAM = 13
 
-GROUPS = {
-    INLET: (2, "AH_external"),
-    PITCH_SYMMETRY: (2, "AB_EF_mid_pitch_symmetry"),
-    CENTER_SYMMETRY: (2, "HG_center_symmetry"),
-    MEMBRANE: (2, "BC_DE_membrane_faces"),
-    CHANNEL_WALL: (2, "CD_channel_walls"),
-    END_WALL: (2, "FG_end_wall"),
-    UPSTREAM: (3, "upstream"),
-    CHANNEL: (3, "channel"),
-    DOWNSTREAM: (3, "downstream"),
-}
+class FaceTag(IntEnum):
+    """Face types used by the transport kernels and the mesh exporter."""
+
+    INTERIOR = 0
+    INLET = 1
+    PITCH_SYMMETRY = 2
+    CENTER_SYMMETRY = 3
+    MEMBRANE = 4
+    CHANNEL_WALL = 5
+    END_WALL = 6
+
+
+# The compiled kernels import plain integer constants, as before.
+INTERIOR = FaceTag.INTERIOR.value
+INLET = FaceTag.INLET.value
+PITCH_SYMMETRY = FaceTag.PITCH_SYMMETRY.value
+CENTER_SYMMETRY = FaceTag.CENTER_SYMMETRY.value
+
+
+class Zone(IntEnum):
+    """Cell regions with stable numeric IDs in saved fields and meshes."""
+
+    UPSTREAM = 11
+    CHANNEL = 12
+    DOWNSTREAM = 13
 
 
 @dataclass(frozen=True, slots=True)
 class ChannelMesh:
     """One entry per face. Area vectors point out of the owner cell.
 
-    Boundary faces have neighbor = -1. Internal faces have tag = 0.
+    Boundary faces have neighbor = -1. Internal faces have tag FaceTag.INTERIOR.
+    The tags and zones arrays store the integer IDs of FaceTag and Zone.
     All connectivity arrays use zero-based indices.
     """
 
-    resolution: int
+    resolution: int  # Cells across the channel width W, with spacing h = W / resolution.
     centers: NDArray[np.float64]
     volumes: NDArray[np.float64]
     zones: NDArray[np.int64]
@@ -56,24 +59,6 @@ class ChannelMesh:
     points: NDArray[np.float64]
     cells: tuple[tuple[int, ...], ...]
     faces: tuple[tuple[int, ...], ...]
-
-    def write_msh(self, path: str | Path) -> None:
-        """Write gas cells and labeled boundary faces in ASCII Gmsh 2.2."""
-        boundary = np.flatnonzero(self.tags)
-        element_type = {3: 2, 4: 3, 6: 6, 8: 5}
-        with Path(path).open("w", encoding="ascii") as out:
-            out.write(f"$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$PhysicalNames\n{len(GROUPS)}\n")
-            out.writelines(f'{dim} {tag} "{name}"\n' for tag, (dim, name) in GROUPS.items())
-            out.write(f"$EndPhysicalNames\n$Nodes\n{len(self.points)}\n")
-            out.writelines(
-                f"{i} {x:.15g} {y:.15g} {z:.15g}\n" for i, (x, y, z) in enumerate(self.points, 1)
-            )
-            out.write(f"$EndNodes\n$Elements\n{len(boundary) + len(self.cells)}\n")
-            surfaces = ((self.faces[f], self.tags[f]) for f in boundary)
-            for i, (nodes, tag) in enumerate(chain(zip(self.cells, self.zones), surfaces), 1):
-                ids = " ".join(str(node + 1) for node in nodes)
-                out.write(f"{i} {element_type[len(nodes)]} 2 {tag} {tag} {ids}\n")
-            out.write("$EndElements\n")
 
 
 def _section(n):
@@ -91,24 +76,29 @@ def _section(n):
                 yield (a, b, c, d), in_square and i + j + 2 <= cutoff
 
 
-def _boundary_tag(coords, n):
+def _boundary_tag(coords, n) -> FaceTag:
     """Identify a boundary by its coordinates in integer mesh units."""
     x, y, z = zip(*coords)
     if min(x) == max(x):
         if x[0] == -3 * n // 2:
-            return INLET
+            return FaceTag.INLET
         if x[0] == 5 * n // 2:
-            return END_WALL
-        return MEMBRANE
+            return FaceTag.END_WALL
+        return FaceTag.MEMBRANE
     if max(y) == 0 or max(z) == 0:
-        return CENTER_SYMMETRY
+        return FaceTag.CENTER_SYMMETRY
     if min(y) == n or min(z) == n:
-        return PITCH_SYMMETRY
-    return CHANNEL_WALL
+        return FaceTag.PITCH_SYMMETRY
+    return FaceTag.CHANNEL_WALL
 
 
 def build_channel_mesh(resolution: int = 16) -> ChannelMesh:
-    """Extrude a conforming grid of squares and triangles with spacing 1/resolution."""
+    """Extrude squares and triangles to mesh one quarter of the channel and reservoirs.
+
+    `resolution` counts cells across the full channel width W. The uniform
+    spacing is W / resolution, or 1 / resolution in units of W. A positive
+    multiple of 16 places the diagonal wall y + z = 11 W / 16 on mesh edges.
+    """
     if not isinstance(resolution, Integral) or resolution <= 0 or resolution % 16:
         raise ValueError("resolution must be a positive multiple of 16 to align the octagon.")
     n = int(resolution)
@@ -137,8 +127,8 @@ def build_channel_mesh(resolution: int = 16) -> ChannelMesh:
             neighbor[other] = cell
 
     for k in range(-3 * n // 2, 5 * n // 2):
-        zone = UPSTREAM if k < 0 else CHANNEL if k < n else DOWNSTREAM
-        layer = channel if zone == CHANNEL else chamber
+        zone = Zone.UPSTREAM if k < 0 else Zone.CHANNEL if k < n else Zone.DOWNSTREAM
+        layer = channel if zone == Zone.CHANNEL else chamber
         for polygon in layer:
             cell = len(cells)
             left, right = plane(k, polygon), plane(k + 1, polygon)
@@ -152,18 +142,18 @@ def build_channel_mesh(resolution: int = 16) -> ChannelMesh:
             y_nodes, z_nodes = zip(*polygon)
             centers.append((k + 0.5, sum(y_nodes) / len(polygon), sum(z_nodes) / len(polygon)))
             volumes.append(area)
-            zones.append(zone)
+            zones.append(zone.value)
             cells.append(left + right)
 
     points = list(node_ids)
-    tags = np.zeros(len(faces), dtype=np.int64)
+    tags = np.full(len(faces), FaceTag.INTERIOR, dtype=np.int64)
     for index in unmatched.values():
         tags[index] = _boundary_tag((points[i] for i in faces[index]), n)
     return ChannelMesh(
         resolution=n,
         centers=np.asarray(centers) / n,
         volumes=np.asarray(volumes) / n**3,
-        zones=np.asarray(zones),
+        zones=np.asarray(zones, dtype=np.int64),
         owner=np.asarray(owner),
         neighbor=np.asarray(neighbor),
         tags=tags,

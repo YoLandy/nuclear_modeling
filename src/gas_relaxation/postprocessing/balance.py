@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..grids.channel import END_WALL, INTERIOR, MEMBRANE, PITCH_SYMMETRY, build_channel_mesh
+from ..grids.channel import FaceTag, build_channel_mesh
 from ..solvers.channel import FreeMolecularTransport, SymmetricChannel
 
 NAMES = ("DE", "FG")
@@ -52,17 +52,17 @@ def corner_stencil(solver, state, cell):
         s = solver.grid.points @ (area_vector / area)
         tag = mesh.tags[f]
         donor, perm, wall = cell, None, None
-        if tag == INTERIOR:
+        if tag == FaceTag.INTERIOR:
             donor = mesh.neighbor[f] if owner else mesh.owner[f]
             if state.swap[donor]:
                 perm = state.perm
-        elif tag == PITCH_SYMMETRY:
+        elif tag == FaceTag.PITCH_SYMMETRY:
             perm = solver.mirror[axis]
-        elif tag in (MEMBRANE, END_WALL):
+        elif tag in (FaceTag.MEMBRANE, FaceTag.END_WALL):
             # Use the same incoming boundary value as the numerical update.
-            section = slice(solver.offsets[cell], solver.offsets[cell + 1])
-            kind = solver.kind[section][solver.tag[section] == tag].item()
-            wall = solver.wall_weights[kind]
+            section = slice(solver.faces.offsets[cell], solver.faces.offsets[cell + 1])
+            kind = solver.faces.kind[section][solver.faces.tag[section] == tag].item()
+            wall = solver.rates.wall_weights[kind]
         else:
             raise ValueError(f"Unexpected boundary {tag} at a downstream corner")
         index = 2 * axis + int(area_vector[axis] > 0)

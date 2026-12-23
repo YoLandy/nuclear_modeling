@@ -5,7 +5,7 @@ import pytest
 
 from examples.channel.fluxes import run as run_fluxes
 from examples.channel.run import run as run_fields
-from gas_relaxation.grids.channel import DOWNSTREAM, build_channel_mesh
+from gas_relaxation.grids.channel import Zone, build_channel_mesh
 from gas_relaxation.postprocessing.equilibrium import plateau
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
 from gas_relaxation.solvers.filling import BALANCE_COLUMNS, solve_filling
@@ -36,7 +36,7 @@ def test_total_deficit_bounds_future_right_deficit(solver):
     dt = 0.9 * solver.dt_limit
     reduced = SymmetricChannel(solver, dt)
     weights = solver.mesh.volumes
-    right = solver.mesh.zones == DOWNSTREAM
+    right = solver.mesh.zones == Zone.DOWNSTREAM
     deficit = float(weights[solver.mesh.centers[:, 0] > 0.5].sum())
     for _ in range(10):
         added = reduced.advance(35)

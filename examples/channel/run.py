@@ -8,6 +8,7 @@ from time import perf_counter
 import numpy as np
 
 from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.gmsh import write_msh
 from gas_relaxation.solvers.channel import (
     ChannelBalance,
     FreeMolecularTransport,
@@ -59,7 +60,7 @@ def run(
         writer = csv.writer(stream)
         writer.writerow(ChannelBalance._fields)
         writer.writerows(result.balance)
-    mesh.write_msh(output / "uniform.msh")
+    write_msh(mesh, output / "uniform.msh")
     np.savez_compressed(
         output / "fields.npz",
         times=result.times,

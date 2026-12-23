@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from gas_relaxation import solve_channel
-from gas_relaxation.grids.channel import build_channel_mesh
+from gas_relaxation.grids.channel import FaceTag, Zone, build_channel_mesh
 from gas_relaxation.grids.momentum import GridSpec
 from gas_relaxation.model import Distribution, Species
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel
@@ -30,14 +30,14 @@ def test_numpy_200_column_indices_count_each_face_once(monkeypatch):
         volumes=np.ones(1),
         owner=np.zeros(6, dtype=int),
         neighbor=np.full(6, -1),
-        tags=np.full(6, 6),
+        tags=np.full(6, FaceTag.END_WALL),
         area_vectors=np.vstack((np.eye(3), -np.eye(3))),
     )
     monkeypatch.setattr(np, "unique", column_inverse)
     channel = FreeMolecularTransport(mesh, nodes=4)
-    assert channel.kind.shape == (6,)
-    assert channel.shape.shape == (1,)
-    np.testing.assert_allclose(channel.loss_rate[0], np.abs(channel.grid.points).sum(axis=1))
+    assert channel.faces.kind.shape == (6,)
+    assert channel.faces.shape_id.shape == (1,)
+    np.testing.assert_allclose(channel.rates.loss_rate[0], np.abs(channel.grid.points).sum(axis=1))
 
 
 @pytest.mark.parametrize("nodes,cutoff", [(16, 5.0), (24, 5.0), (8, 3.0)])
@@ -85,6 +85,17 @@ def test_channel_requires_even_grid(solver, nodes):
 def test_channel_rejects_invalid_cutoff(solver, cutoff):
     with pytest.raises(ValueError, match="cutoff"):
         FreeMolecularTransport(solver.mesh, cutoff=cutoff)
+
+
+def test_initial_partition_bisects_only_the_channel(solver):
+    mesh = solver.mesh
+    density = solver.initial(right_density=0.25)[:, 0]
+    assert np.all(density[mesh.zones == Zone.UPSTREAM] == 1.0)
+    assert np.all(density[mesh.zones == Zone.DOWNSTREAM] == 0.25)
+    channel = mesh.zones == Zone.CHANNEL
+    # Each half of the channel contains an equal volume at its reservoir density.
+    for value in (1.0, 0.25):
+        assert mesh.volumes[channel & (density == value)].sum() == mesh.volumes[channel].sum() / 2
 
 
 def test_initial_thermal_state_and_vacuum(solver):
@@ -216,8 +227,10 @@ def test_boundary_traces_against_face_flux_formula(solver):
     solver.advance(result, dt)
     # Check one cell on each of AH, both kinds of symmetry, all walls and
     # separately a diagonal prism with a diffuse face.
-    selected = [np.flatnonzero(mesh.tags == tag)[0] for tag in range(1, 7)]
-    diagonal = (mesh.tags == 5) & (np.count_nonzero(mesh.area_vectors, axis=1) == 2)
+    selected = [np.flatnonzero(mesh.tags == tag)[0] for tag in FaceTag if tag != FaceTag.INTERIOR]
+    diagonal = (mesh.tags == FaceTag.CHANNEL_WALL) & (
+        np.count_nonzero(mesh.area_vectors, axis=1) == 2
+    )
     selected.append(np.flatnonzero(diagonal)[0])
     for i in mesh.owner[selected]:
         expected = g[i].copy()
@@ -227,11 +240,11 @@ def test_boundary_traces_against_face_flux_formula(solver):
             normal = area / np.linalg.norm(area)
             s = v @ normal
             tag = mesh.tags[face]
-            if tag == 0:
+            if tag == FaceTag.INTERIOR:
                 trace = g[mesh.neighbor[face] if owned else mesh.owner[face]]
-            elif tag == 1:
+            elif tag == FaceTag.INLET:
                 trace = 1
-            elif tag in (2, 3):
+            elif tag in (FaceTag.PITCH_SYMMETRY, FaceTag.CENTER_SYMMETRY):
                 reflected = v - 2 * s[:, None] * normal
                 match = np.all(v[:, None] == reflected[None, :], axis=2)
                 trace = g[i, np.argmax(match, axis=0)]

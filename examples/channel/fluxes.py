@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gas_relaxation.grids.channel import END_WALL, build_channel_mesh
+from gas_relaxation.grids.channel import FaceTag, build_channel_mesh
 from gas_relaxation.postprocessing.fluxes import currents, fg_flux
 from gas_relaxation.solvers.channel import FreeMolecularTransport, SymmetricChannel, interval_count
 from gas_relaxation.solvers.filling import check_new_output
@@ -31,8 +31,8 @@ def run(
     dt = solver.time_step(interval)
     steps = round(interval / dt)
     state = SymmetricChannel(solver, dt, right_density=right_density)
-    owners = mesh.owner[mesh.tags == END_WALL]
-    areas = mesh.area_vectors[mesh.tags == END_WALL, 0]
+    owners = mesh.owner[mesh.tags == FaceTag.END_WALL]
+    areas = mesh.area_vectors[mesh.tags == FaceTag.END_WALL, 0]
     corner = np.argmin(np.linalg.norm(mesh.centers - [1.0, 1.0, 1.0], axis=1))
     times = np.arange(count + 1) * interval
     forward = np.empty((len(times), len(mesh.cells), 3))

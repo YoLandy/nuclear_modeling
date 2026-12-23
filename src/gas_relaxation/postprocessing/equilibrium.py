@@ -4,7 +4,7 @@ import itertools
 
 import numpy as np
 
-from ..grids.channel import CHANNEL, DOWNSTREAM, UPSTREAM, ChannelMesh
+from ..grids.channel import ChannelMesh, Zone
 
 RIGHT_DENSITY = 1e-7
 WINDOW = 10
@@ -68,9 +68,9 @@ def measure(
         "particles": total,
         "net_in_AH": net,
         "residual": residual,
-        "n_left": mean(UPSTREAM),
-        "n_channel": mean(CHANNEL),
-        "n_right": mean(DOWNSTREAM),
+        "n_left": mean(Zone.UPSTREAM),
+        "n_channel": mean(Zone.CHANNEL),
+        "n_right": mean(Zone.DOWNSTREAM),
         "density_error": np.max(np.abs(n - 1)),
         "temperature_error": np.max(np.abs(temp - equilibrium_temperature)),
         "max_speed": np.linalg.norm(u, axis=1).max(),

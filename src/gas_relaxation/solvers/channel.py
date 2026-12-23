@@ -1,4 +1,8 @@
-"""First-order free molecular transport with unit-temperature Maxwell boundaries.
+"""Python driver for free molecular transport through the octagonal channel.
+
+FreeMolecularTransport prepares the velocity grid, tables and CFL step.
+The Numba kernels in transport.finite_volume update the distribution.
+solve_channel runs the time loop and collects fields and particle balances.
 
 The evolved unknown is g = f / M, where M is the unit-density Maxwellian.
 With unit mass the velocities are the nodes of the same uniform momentum
@@ -13,23 +17,19 @@ from typing import NamedTuple
 import numpy as np
 
 from ..diagnostics import ChannelFields, channel_moments
-from ..grids.channel import (
-    CENTER_SYMMETRY,
-    CHANNEL,
-    DOWNSTREAM,
-    INLET,
-    INTERIOR,
-    PITCH_SYMMETRY,
-    UPSTREAM,
-    ChannelMesh,
-)
+from ..grids.channel import ChannelMesh, FaceTag, Zone
 from ..grids.momentum import GridSpec
 from ..model import Distribution, Floats, Species
+from ..transport.coefficients import index_cell_faces, transport_rates
 from ..transport.finite_volume import advance_full, advance_symmetric
 
 
 def _initial_distribution(x: Floats, velocity_count: int, right_density: float) -> Floats:
-    """At rest and T=1, g=f/M is constant across velocities in each cell."""
+    """At rest and T=1, g=f/M is constant across velocities in each cell.
+
+    x is the cell centre in units of W. The full domain spans [-1.5, 2.5],
+    the channel spans [0, 1], and the initial partition lies at its midpoint.
+    """
     if not np.isfinite(right_density) or right_density < 0:
         raise ValueError("Right density must be finite and nonnegative.")
     density = np.where(x < 0.5, 1.0, right_density)
@@ -48,9 +48,17 @@ class FreeMolecularTransport:
     ):
         if not 0 < cfl <= 1:
             raise ValueError("CFL must be in (0, 1].")
+        self.mesh = mesh
+        self._init_velocity_grid(nodes, cutoff)
+        self.faces = index_cell_faces(mesh)
+        self.rates = transport_rates(self.faces, self.grid.points, self.weights)
+        self.max_rate = float(self.rates.loss_rate.max())
+        self.dt_limit = cfl / self.max_rate
+
+    def _init_velocity_grid(self, nodes: int, cutoff: float) -> None:
+        """Build the Maxwellian quadrature and the three specular reflection maps."""
         if not isinstance(nodes, Integral) or nodes < 4 or nodes % 2:
             raise ValueError("The channel needs an even number of nodes per axis, at least 4.")
-        self.mesh = mesh
         spec = GridSpec((nodes,) * 3, cutoff)
         gas = Species(mass=1.0, concentration=1.0, temperature=1.0, drift_x=0.0, grid=spec)
         bath = Distribution.maxwellian(gas)
@@ -61,40 +69,6 @@ class FreeMolecularTransport:
         self.equilibrium_temperature = float(self.weights @ speed_squared / 3)
         indices = np.arange(len(self.grid.points)).reshape(spec.shape)
         self.mirror = np.stack([np.flip(indices, axis=i).ravel() for i in range(3)])
-
-        interior = mesh.neighbor >= 0
-        # One record for each cell-face incidence, normal pointing out of that cell.
-        cell = np.r_[mesh.owner, mesh.neighbor[interior]]
-        order = cell.argsort(kind="stable")
-        cell = cell[order]
-        self.offsets = np.r_[0, np.cumsum(np.bincount(cell))]
-        self.donor = np.r_[mesh.neighbor, mesh.owner[interior]][order]
-        self.tag = np.r_[mesh.tags, mesh.tags[interior]][order]
-        areas = np.vstack((mesh.area_vectors, -mesh.area_vectors[interior]))[order]
-        oriented = areas / mesh.volumes[cell, None]
-        # A handful of distinct A*n/V vectors and cell shapes suffice even for
-        # a large mesh. Reuse their velocity coefficients in every time step.
-        # NumPy 2.0.0 returns (N, 1) inverse indices for axis=0. Keep indexing pairwise.
-        unique, kind = np.unique(oriented, axis=0, return_inverse=True)
-        self.kind = kind.reshape(-1)
-        self.axis = np.argmax(np.abs(unique), axis=1)
-        symmetry = np.isin(self.tag, (PITCH_SYMMETRY, CENTER_SYMMETRY))
-        if np.any(np.count_nonzero(oriented[symmetry], axis=1) != 1):
-            raise ValueError("Symmetry planes must be axis aligned.")
-        counts = np.zeros((len(mesh.volumes), len(unique)), dtype=np.int16)
-        np.add.at(counts, (cell, self.kind), 1)
-        shapes, shape = np.unique(counts, axis=0, return_inverse=True)
-        self.shape = shape.reshape(-1)
-        normal_speed = unique @ self.grid.points.T
-        self.in_rate = np.maximum(-normal_speed, 0.0)
-        out_rate = np.maximum(normal_speed, 0.0)
-        self.loss_rate = shapes @ out_rate
-        if not np.allclose(self.loss_rate, shapes @ self.in_rate, rtol=1e-7, atol=1e-12):
-            raise ValueError("Unbalanced face rates for a cell shape.")
-        self.max_rate = float(self.loss_rate.max())
-        self.dt_limit = cfl / self.max_rate
-        self.out_weight = out_rate * self.weights
-        self.wall_weights = self.out_weight / (self.in_rate @ self.weights)[:, None]
 
     def initial(self, right_density: float = 0.0) -> Floats:
         """At rest, T=1, with densities 1 and right_density across x/W=0.5."""
@@ -119,10 +93,10 @@ class FreeMolecularTransport:
             raise ValueError("Expected a float64 distribution for this mesh and momentum grid.")
         steps = self._step_count(interval)
         dt = interval / steps
-        inflow = dt * self.in_rate
-        retain = 1.0 - dt * self.loss_rate
+        inflow = dt * self.rates.in_rate
+        retain = 1.0 - dt * self.rates.loss_rate
         flux_in = inflow @ self.weights
-        flux_out = dt * self.out_weight
+        flux_out = dt * self.rates.out_weight
         scratch = np.empty_like(g)
         current, target = g, scratch
         added = 0.0
@@ -130,16 +104,16 @@ class FreeMolecularTransport:
             added += advance_full(
                 current,
                 target,
-                self.offsets,
-                self.donor,
-                self.tag,
-                self.kind,
+                self.faces.offsets,
+                self.faces.donor,
+                self.faces.tag,
+                self.faces.kind,
                 inflow,
-                self.wall_weights,
-                self.axis,
+                self.rates.wall_weights,
+                self.faces.axis,
                 self.mirror,
                 retain,
-                self.shape,
+                self.faces.shape_id,
                 self.mesh.volumes,
                 flux_in,
                 flux_out,
@@ -178,23 +152,24 @@ class SymmetricChannel:
         self.perm = indices.swapaxes(1, 2).ravel()
         perms = np.vstack((solver.mirror, self.perm))
         first = x[keep] < 0
-        sizes = np.diff(solver.offsets)
+        faces = solver.faces
+        sizes = np.diff(faces.offsets)
         offsets = np.r_[0, np.cumsum(sizes[keep])]
         cells = np.repeat(np.arange(len(x)), sizes)
         active = ~self.swap[cells]
-        tag, kind = solver.tag[active], solver.kind[active]
-        source = solver.donor[active]
-        boundary = tag != INTERIOR
+        tag, kind = faces.tag[active], faces.kind[active]
+        source = faces.donor[active]
+        boundary = tag != FaceTag.INTERIOR
         source[boundary] = cells[active][boundary]
         # Negative tags encode permutation rows as -(row + 1). The first
         # three rows reflect in coordinate planes, the last one swaps y/z.
-        diagonal = (tag == INTERIOR) & self.swap[source]
+        diagonal = (tag == FaceTag.INTERIOR) & self.swap[source]
         tag[diagonal] = -len(perms)
-        symmetric = np.isin(tag, (PITCH_SYMMETRY, CENTER_SYMMETRY))
-        tag[symmetric] = -1 - solver.axis[kind[symmetric]]
+        symmetric = np.isin(tag, (FaceTag.PITCH_SYMMETRY, FaceTag.CENTER_SYMMETRY))
+        tag[symmetric] = -1 - faces.axis[kind[symmetric]]
         donor = self.mapping[source]
         volumes = mesh.volumes[keep] * np.bincount(self.mapping)
-        inlet = kind[tag == INLET][0]
+        inlet = kind[tag == FaceTag.INLET][0]
         # Interleave one upstream and one downstream cell to balance thread work.
         order = np.arange(len(keep))
         if len(keep) % 2 == 0:
@@ -205,13 +180,13 @@ class SymmetricChannel:
             donor,
             tag,
             kind,
-            dt * solver.in_rate,
-            solver.wall_weights,
+            dt * solver.rates.in_rate,
+            solver.rates.wall_weights,
             perms,
-            1.0 - dt * solver.loss_rate,
-            solver.shape[keep],
+            1.0 - dt * solver.rates.loss_rate,
+            faces.shape_id[keep],
             inlet,
-            dt * solver.out_weight,
+            dt * solver.rates.out_weight,
             volumes,
             order,
         )
@@ -310,7 +285,7 @@ def solve_channel(
     initial_number = float(mesh.volumes @ g[:, 0])
     g_min, g_max = sorted((1.0, right_density))
     tolerance = 1e-11 * g_max
-    regions = [mesh.zones == z for z in (UPSTREAM, CHANNEL, DOWNSTREAM)]
+    regions = [mesh.zones == z for z in (Zone.UPSTREAM, Zone.CHANNEL, Zone.DOWNSTREAM)]
     balance = []
     number_in = dt = 0.0
     steps = 0
